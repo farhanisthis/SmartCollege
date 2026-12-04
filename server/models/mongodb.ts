@@ -6,7 +6,7 @@ export interface IUserDocument extends Omit<Document, "_id"> {
   username: string;
   enrollment?: string;
   password: string;
-  role: "student" | "cr";
+  role: "student" | "cr" | "teacher" | "admin";
   name: string;
   class: string;
   createdAt: Date;
@@ -46,7 +46,7 @@ const UserSchema = new Schema<IUserDocument>({
   username: { type: String, required: true, unique: true },
   enrollment: { type: String, unique: true, sparse: true }, // Added enrollment number
   password: { type: String, required: true },
-  role: { type: String, enum: ["student", "cr"], required: true },
+  role: { type: String, enum: ["student", "cr", "teacher", "admin"], required: true },
   name: { type: String, required: true },
   class: { type: String, required: true },
   createdAt: { type: Date, default: Date.now },

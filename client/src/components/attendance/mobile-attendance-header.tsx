@@ -13,6 +13,7 @@ interface Subject {
 }
 
 interface MobileAttendanceHeaderProps {
+  sectionName: string;
   dayName: string;
   selectedDate: Date;
   stats: {
@@ -38,6 +39,7 @@ interface MobileAttendanceHeaderProps {
 }
 
 export function MobileAttendanceHeader({
+  sectionName,
   dayName,
   selectedDate,
   stats,
@@ -99,7 +101,7 @@ export function MobileAttendanceHeader({
       <div>
         <div className="flex items-center justify-between mb-1">
             <div className="flex items-center gap-2">
-                 <h2 className="text-lg font-black text-slate-900 tracking-tight">E1 Section</h2>
+                 <h2 className="text-lg font-black text-slate-900 tracking-tight">{sectionName}</h2>
                  <Popover>
                     <PopoverTrigger asChild>
                         <Button variant="ghost" className="p-0 h-auto hover:bg-transparent justify-start text-slate-500 font-medium text-[10px] mt-0.5">

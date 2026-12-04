@@ -8,7 +8,7 @@ async function checkStudents() {
     await mongoose.connect(process.env.MONGODB_URI!);
     console.log("Connected to MongoDB\n");
 
-    const UserModel = mongoose.model(
+    const UserModel = mongoose.model<{ name: string; class: string }>(
       "User",
       new mongoose.Schema({}, { strict: false }),
       "users",
@@ -71,7 +71,7 @@ async function checkStudents() {
       .select("username name class")
       .lean();
     if (cr) {
-      console.log(`\n✓ CR Found: ${cr.name} | class: "${(cr as any).class}"`);
+      console.log(`\n✓ CR Found: ${cr.name} | class: "${cr.class}"`);
     } else {
       console.log("\n❌ NO CR USER FOUND!");
     }

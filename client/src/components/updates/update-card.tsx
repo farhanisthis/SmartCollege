@@ -1,3 +1,4 @@
+import { getApiUrl } from "@/lib/queryClient";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +46,7 @@ const categoryConfig = {
     color: "bg-[#f3e8ff]",
     iconColor: "#a855f7",
     badgeVariant: "exam" as const,
-    label: "Exam",
+    label: "Assignment",
   },
   notes: {
     icon: StickyNote,
@@ -168,8 +169,10 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
   const [hasTrackedView, setHasTrackedView] = useState(
     update.hasViewed || false
   );
+  const [trackedViewCount, setTrackedViewCount] = useState(0);
   const { toast } = useToast();
   const { user } = useAuth();
+  const canDelete = user?.role === "cr" || user?.id === update.author.id;
 
   const config =
     categoryConfig[update.category as keyof typeof categoryConfig] ||
@@ -182,7 +185,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
   // Track view when card becomes visible (Intersection Observer)
   useEffect(() => {
     // Skip if already viewed by this user
-    if (hasTrackedView) {
+    if (hasTrackedView || update.hasViewed || !window.IntersectionObserver) {
       return;
     }
 
@@ -198,12 +201,13 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
             setHasTrackedView(true);
 
             // Call API to increment view count (only once per user)
-            fetch(`/api/updates/${update.id}`, {
+            fetch(getApiUrl(`/api/updates/${update.id}`), {
               credentials: "include",
             })
-              .then((response) => {
+              .then(async (response) => {
                 if (response.ok) {
-                  onRefresh(); // Refresh to update view count in the UI
+                  const viewed: UpdateWithAuthor = await response.json();
+                  setTrackedViewCount(viewed.viewCount || 0);
                 }
               })
               .catch((error) => {
@@ -226,11 +230,11 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
     return () => {
       observer.disconnect();
     };
-  }, [update.id, hasTrackedView, onRefresh]);
+  }, [update.id, update.hasViewed, hasTrackedView]);
 
   const handleDownload = async (fileId: string, filename: string) => {
     try {
-      const response = await fetch(`/api/files/${filename}?download=true`, {
+      const response = await fetch(getApiUrl(`/api/files/${filename}?download=true`), {
         credentials: "include",
       });
 
@@ -294,7 +298,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
   const handleEnhanceDescription = async () => {
     setIsEnhancing(true);
     try {
-      const response = await fetch(`/api/updates/${update.id}/enhance`, {
+      const response = await fetch(getApiUrl(`/api/updates/${update.id}/enhance`), {
         method: "POST",
         credentials: "include",
         headers: {
@@ -337,7 +341,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
 
     setIsDeleting(true);
     try {
-      const response = await fetch(`/api/updates/${update.id}`, {
+      const response = await fetch(getApiUrl(`/api/updates/${update.id}`), {
         method: "DELETE",
         credentials: "include",
       });
@@ -372,7 +376,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
         file.mimeType
       );
       // Always use preview endpoint for preview
-      const response = await fetch(`/api/preview/${file.filename}`, {
+      const response = await fetch(getApiUrl(`/api/preview/${file.filename}`), {
         credentials: "include",
         headers: {
           Accept: file.mimeType || "*/*",
@@ -594,7 +598,9 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
                 </span>
               </div>
             <h3 className="text-[13px] font-black text-foreground truncate leading-snug">
-              {update.title}
+              <button type="button" className="max-w-full truncate text-left hover:underline" onClick={() => setShowDetailsModal(true)}>
+                {update.title}
+              </button>
             </h3>
             {update.content && (
               <p className="text-[11px] text-muted-foreground font-medium mt-0.5 line-clamp-2 whitespace-pre-line leading-relaxed">
@@ -613,13 +619,14 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
               
               {/* Action buttons - always visible for better UX */}
               <div className="flex items-center">
-                  <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={handleShare}>
+                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label="Share update" onClick={handleShare}>
                       <Share className="h-3.5 w-3.5" />
                   </Button>
-                  <Button 
-                    variant="ghost" 
-                    size="icon" 
-                    className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50" 
+                  {canDelete && <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Delete update"
+                    className="h-8 w-8 text-destructive hover:text-destructive"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleDelete();
@@ -627,7 +634,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
                     disabled={isDeleting}
                   >
                       {isDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  </Button>
+                  </Button>}
               </div>
           </div>
         </div>
@@ -888,7 +895,7 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
                 <div className="flex items-center space-x-4 text-sm text-muted-foreground">
                   <span className="flex items-center space-x-1">
                     <Eye className="h-4 w-4" />
-                    <span>{update.viewCount || 0} views</span>
+                    <span>{Math.max(update.viewCount || 0, trackedViewCount)} views</span>
                   </span>
                   {update.files && update.files.length > 0 && (
                     <span className="flex items-center space-x-1">

@@ -91,18 +91,12 @@ function convertAttendanceFormat(data: any): any {
 export async function processAttendanceSheet(
   extractedText: string,
   fileName: string,
-  date?: string
+  date?: string,
+  context?: { section: string; subjects: { code: string; name: string }[] },
 ): Promise<ProcessingResult> {
   try {
     console.log(`[AttendanceProcessor] Processing sheet: ${fileName}`);
     console.log(`[AttendanceProcessor] Text length: ${extractedText.length}`);
-    console.log(
-      `[AttendanceProcessor] Extracted text preview: ${extractedText.substring(
-        0,
-        500
-      )}...`
-    );
-
     if (!extractedText || extractedText.trim().length < 10) {
       return {
         success: false,
@@ -110,8 +104,40 @@ export async function processAttendanceSheet(
       };
     }
 
+    if (context) {
+      const rows = extractedText.trim().split(/\r?\n/);
+      const delimiter = rows[0].includes("\t") ? "\t" : ",";
+      const headers = rows[0].split(delimiter).map((column) => column.trim());
+      if (/^(enrollment|roll number|student id)$/i.test(headers[0]) && headers.length > 1) {
+        const codes = new Map(context.subjects.map(({ code }) => [code.toUpperCase(), code]));
+        const columns = headers.slice(1).map((header) => codes.get(header.toUpperCase()));
+        const students = rows.slice(1).flatMap((row) => {
+          const [rollNumber, ...values] = row.split(delimiter).map((value) => value.trim());
+          if (!rollNumber) return [];
+          const subjects: StudentAttendanceEntry["subjects"] = {};
+          values.forEach((status, index) => {
+            const code = columns[index];
+            if (code && /^(p|present|a|absent)$/i.test(status)) subjects[code] = /^p/i.test(status) ? "present" : "absent";
+          });
+          return [{ studentName: rollNumber, rollNumber, subjects }];
+        });
+        return { success: true, data: {
+          classSection: context.section,
+          date: date || new Date().toISOString().slice(0, 10),
+          students,
+          subjects: columns.filter((code): code is string => !!code),
+        } };
+      }
+    }
+
     // Create AI prompt for attendance parsing (optimized for HuggingFace API)
-    const prompt = `Extract attendance data from this text and return ONLY JSON in this exact format:
+    const prompt = context ? `Extract attendance records from the text as JSON.
+Use this subject catalog: ${JSON.stringify(context.subjects)}.
+Return a date (YYYY-MM-DD), a subjects array of catalog codes, and a students array.
+Each student has studentName, rollNumber (exact identifier on the sheet), and subjects (object keyed by catalog code, values "present" or "absent").
+Omit unclear statuses and unrecognized subjects. Return JSON only.
+Sheet text:
+${extractedText}` : `Extract attendance data from this text and return ONLY JSON in this exact format:
 
 ATTENDANCE TEXT:
 ${extractedText}
@@ -182,7 +208,7 @@ ${extractedText}`;
       const rawParsedData = JSON.parse(jsonString);
 
       // Convert new Gemini-style format to our expected format
-      parsedData = convertAttendanceFormat(rawParsedData);
+      parsedData = context ? { ...rawParsedData, classSection: context.section } : convertAttendanceFormat(rawParsedData);
 
       console.log(`[AttendanceProcessor] Parsed data:`, {
         studentsCount: parsedData.students?.length || 0,
@@ -222,7 +248,7 @@ ${extractedText}`;
     }
 
     // Apply data normalization and cleanup
-    const normalizedData = normalizeAttendanceData(parsedData, date);
+    const normalizedData = normalizeAttendanceData(parsedData, date, !!context);
 
     const result: ParsedAttendanceSheet = {
       date: normalizedData.date,
@@ -307,7 +333,7 @@ function validateParsedData(data: any): {
 /**
  * Normalize and clean parsed attendance data
  */
-function normalizeAttendanceData(data: any, dateOverride?: string): any {
+function normalizeAttendanceData(data: any, dateOverride?: string, catalogDriven = false): any {
   const normalized = { ...data };
   const processingNotes: string[] = [...(data.processingNotes || [])];
 
@@ -327,7 +353,7 @@ function normalizeAttendanceData(data: any, dateOverride?: string): any {
   }
 
   // Subject name mapping
-  const subjectMapping: Record<string, string> = {
+  const subjectMapping: Record<string, string> = catalogDriven ? {} : {
     CG: "Computer Graphics",
     OS: "Operating Systems",
     CC: "Cloud Computing",

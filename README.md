@@ -1,83 +1,85 @@
-# SmartCollege
+# Smart College
 
-A unified Express + Vite + React app. This README summarizes the actual, working folder structure and the key commands to run the app.
+Smart College is a React portal backed by Express and MongoDB. Students can read class updates and review academic records. Class representatives can publish updates and manage class records.
 
-## 🚨 Production Deployment Fix
+## Run locally
 
-**Is your live site showing HTML errors instead of loading data?**
+From the repository root, install the two packages.
 
-📖 **See:** [QUICK_START.md](QUICK_START.md) - Fix it in 5 minutes!
+```powershell
+npm ci --prefix server
+npm ci --prefix client
+```
 
-**Complete Documentation:**
+Create `server/.env` and set `MONGODB_URI` to a development MongoDB database. Sign-in requires an existing student or class representative account in that database. AI-assisted features also require provider credentials.
 
-- 🚀 [QUICK_START.md](QUICK_START.md) - Fast 5-minute fix
-- 📋 [FIX_SUMMARY.md](FIX_SUMMARY.md) - What was fixed and why
-- 📚 [DEPLOYMENT_FIX.md](DEPLOYMENT_FIX.md) - Detailed deployment guide
-- 🧪 [test-api-connection.html](test-api-connection.html) - Test your backend connection
+Run the API and Vite in separate terminals.
 
----
+```powershell
+npm run dev --prefix server
+```
 
-## Quick Start
+```powershell
+npm run dev --prefix client
+```
 
-- Development (auto-reload):
-  - Windows PowerShell
-    - `npx tsx server/index.ts`
-- Production (uses bundled server and built client):
-  - Windows PowerShell
-    - `set NODE_ENV=production`
-    - `node dist/index.js`
+Open `http://localhost:5173`. Vite proxies API and Socket.IO traffic to port 10000. Run the checks and builds from the repository root.
 
-App serves on `http://localhost:10000` in both modes.
+```powershell
+npm run check --prefix server
+npm run check --prefix client
+npm run build --prefix server
+npm run build --prefix client
+```
 
-If the port is busy:
+## Populated local demo
 
-- `netstat -ano | findstr :10000`
-- `taskkill /F /PID <PID>`
+With dependencies installed, run these commands from the repository root.
 
-## Top-Level Structure
+```powershell
+npm run build --prefix client -- --mode selfhosted
+npm run build --prefix server
+$env:DEMO_PORT = "10001"  # Optional. Defaults to 10000.
+npm run demo --prefix server
+```
 
-- `client/` — Frontend root (Vite project)
-  - `index.html` — HTML entry served by Vite in dev
-  - `src/` — React source
-    - `main.tsx` — React bootstrap (mounts `#root`)
-    - `App.tsx` — App providers + router
-    - `pages/` — Route-level views
-    - `components/` — Reusable UI components
-    - `contexts/` — React context providers
-    - `hooks/` — Custom hooks
-    - `lib/` — Client utilities and query client setup
-    - `index.css` — Global styles
-- `server/` — Backend (Express)
-  - `index.ts` — Server entry
-  - `vite.ts` — Dev middleware + static serving in prod
-  - `routes/` — Express route modules
-  - `services/` — Business logic/services (AI, attendance, OCR, etc.)
-  - `models/`, `storage/` — Data layer
-  - `types/` — Type definitions
-- `shared/` — Shared types/schemas used by both client/server
-- `vite.config.ts` — Vite config (root set to `client/`, build to `dist/public`)
-- `dist/` — Build output
-  - `public/` — Built client assets
-  - `index.js` — Bundled server entry (after `npm run build`)
+The demo creates an isolated MongoDB database and binds the HTTP server to localhost. It includes two sections, students, representatives, teachers, subjects, teacher assignments, a full weekly timetable, announcements, coursework, an attachment, attendance, grades, and performance records. The first run may download the MongoDB executable. Stopping the demo discards its data.
 
-## How Dev & Prod Work
+| Role | Username | Password |
+| --- | --- | --- |
+| Administrator | `admin` | `AdminDemo2026` |
+| Class representative | `representative` | `RepDemo2026` |
+| Teacher | `teacher` | `TeacherDemo2026` |
+| Student | `student` | `StudentDemo2026` |
 
-- Dev: Express starts and attaches Vite middleware (`server/vite.ts`). Vite serves `client/index.html` and HMR. Hit `http://localhost:10000`.
-- Prod: Build with `vite build` (client → `dist/public`) and bundle server (→ `dist/index.js`). Express serves static files from `dist/public` and API routes.
+Sign in as the administrator and add a section, create accounts under **People**, assign a teacher under **Subjects**, then schedule classes under **Timetable**. Admins can also register a section inferred from existing records to bring it into the catalog. Section and subject codes remain stable to preserve timetable and attendance links. Teachers see their assigned classes across sections. Students and representatives see their own section's timetable.
 
-## Conventions
+For a provider-free attendance import, sign in as the representative and paste the following into the attendance uploader. Select the intended date. Use real enrollment numbers and subject codes from the section when importing into your own database.
 
-- Aliases (see `vite.config.ts`):
-  - `@` → `client/src`
-  - `@shared` → `shared`
-  - `@assets` → `attached_assets` (for downloadable/static attachments)
-- Keep route-level components in `client/src/pages`, shared UI in `client/src/components`.
-- Shared schemas/types live in `shared/` and can be imported by both sides.
+```text
+Enrollment,DB301,WEBL
+CS-A-001,P,A
+CS-A-002,P,P
+```
 
-## Troubleshooting
+## Create the first administrator
 
-- Tab title not showing:
-  - Browser tab title comes from `client/index.html` or runtime `document.title`.
-  - We defensively set it in `client/src/main.tsx` if empty.
-- Port conflicts: free `10000` as shown above.
-- `npm run dev`/`npm start` shell issues on Windows: use the explicit commands under Quick Start.
+Against the intended MongoDB database, set `SMARTCOLLEGE_ADMIN_USERNAME` and `SMARTCOLLEGE_ADMIN_PASSWORD` (at least 12 characters) in the command environment. Optionally set `SMARTCOLLEGE_ADMIN_NAME`. Run `npm run admin:create --prefix server` and clear the password from the command environment afterward. Existing usernames are rejected. Demo credentials apply only to the isolated demo database.
+
+## Deployment
+
+For separate frontend and API hosts, set `VITE_API_URL` to the public API URL at build time. On the API host, set `NODE_ENV=production`, `SESSION_SECRET` to a strong random secret, and `CORS_ORIGIN` to the exact browser-facing frontend origin. Separate multiple origins with commas. Use HTTPS. Browsers that block third-party cookies can prevent cross-site sign-in.
+
+For a single host, build the frontend with `npm run build --prefix client -- --mode selfhosted` and leave `VITE_API_URL` unset. Build the server and run it with `npm start --prefix server`. Express serves the sibling `client/dist` directory when present. Use the same production environment settings for MongoDB and the session secret.
+
+## Audit and revamp
+
+| Area | First-pass changes | Remaining work |
+| --- | --- | --- |
+| Sign-in and navigation | Responsive sign-in, password visibility, password-manager support, and linkable workspace views | Test the highest-traffic student and representative workflows with real users |
+| Class updates | Search, shared mobile and desktop filters, pagination, and distinct error, loading, and empty states | Move from offset pagination to cursors and batch the per-update view-status reads |
+| Sessions and data access | Origin checks, regenerated login sessions, authenticated live connections and uploads, and removal of the public assignment debug endpoint | Add a persistent session store and request throttling. Migrate legacy plaintext passwords, replace shared initial passwords, and add account recovery |
+| Class boundaries | Timetables, attendance imports, and representative rosters use section-specific records | Extend section ownership to the class feed, attachments, and remaining representative actions |
+| Repository hygiene | Type checks no longer generate JavaScript alongside TypeScript | Review tracked student exports and logs, rotate any exposed credentials, and remove committed generated server JavaScript |
+| Dependencies | Applied compatible updates reported by npm audit | Plan upgrades for Drizzle and Zod and replace or upgrade the spreadsheet library |
+| Operations | Documented the separate-host and single-host configurations | Move uploads to durable object storage and add automated regression coverage for attendance, grades, and upload processing |

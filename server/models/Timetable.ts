@@ -16,7 +16,6 @@ const TimetableSlotSchema: Schema = new Schema(
     section: {
       type: String,
       required: true,
-      default: "E1",
     },
     day: {
       type: String,
@@ -33,7 +32,7 @@ const TimetableSlotSchema: Schema = new Schema(
     },
     room: {
       type: String,
-      default: "311",
+      required: true,
     },
     active: {
       type: Boolean,

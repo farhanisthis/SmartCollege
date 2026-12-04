@@ -1,3 +1,4 @@
+import { matchesPassword } from "../lib/auth";
 import mongoose from "mongoose";
 import {
   type User,
@@ -555,8 +556,7 @@ export class MongoStorage implements IStorage {
       await this.ensureConnected();
       const user = await UserModel.findById(userId).lean();
       if (!user) throw new Error("User not found");
-      const isMatch = await bcrypt.compare(oldPassword, user.password).catch(() => false);
-      if (!isMatch && user.password !== oldPassword) throw new Error("Current password is incorrect");
+      if (!(await matchesPassword(oldPassword, user.password))) throw new Error("Current password is incorrect");
       const hashedPassword = await bcrypt.hash(newPassword, 10);
       await UserModel.findByIdAndUpdate(userId, { password: hashedPassword, passwordChangedAt: new Date() });
       return true;
@@ -581,7 +581,7 @@ export class MongoStorage implements IStorage {
       if (filters?.authorId) query.authorId = filters.authorId;
       
       if (filters?.search) {
-        const searchRegex = { $regex: filters.search, $options: "i" };
+        const searchRegex = { $regex: filters.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
         query.$or = [
           { title: searchRegex },
           { content: searchRegex },
@@ -590,7 +590,7 @@ export class MongoStorage implements IStorage {
       }
 
       const updates = await UpdateModel.find(query)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(filters?.limit || 50)
         .skip(filters?.offset || 0)
         .lean();
@@ -635,8 +635,7 @@ export class MongoStorage implements IStorage {
       });
     } catch (error) {
       console.error("Error getting updates:", error);
-      console.error("Query was:", JSON.stringify(filters || {}));
-      return [];
+      throw error;
     }
   }
 

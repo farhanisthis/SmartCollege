@@ -19,6 +19,7 @@ import {
 import { Input } from "../ui/input";
 
 import { format, addDays } from "date-fns";
+import { useAuth } from "@/hooks/use-auth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { MobileAttendanceCard } from "./mobile-attendance-card";
 import { MobileAttendanceHeader } from "./mobile-attendance-header";
@@ -37,98 +38,6 @@ import {
 import { Label } from "../ui/label";
 import { Edit, Plus, Trash2 } from "lucide-react";
 
-// E1 Timetable Data
-const E1Schedule = {
-  "10:30 AM\n—\n11:30 AM": {
-    Monday: { text: "CG", bg: "from-green-600 via-green-500 to-green-400" },
-    Thursday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-  },
-  "11:30 AM\n—\n12:30 PM": {
-    Monday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-    Tuesday: { text: "CG", bg: "from-green-600 via-green-500 to-green-400" },
-    Wednesday: {
-      text: "OS",
-      bg: "from-purple-600 via-purple-500 to-purple-400",
-    },
-    Thursday: {
-      text: "OS",
-      bg: "from-purple-600 via-purple-500 to-purple-400",
-    },
-    Friday: { text: "OS", bg: "from-purple-600 via-purple-500 to-purple-400" },
-  },
-  "12:30 PM\n—\n01:30 PM": {
-    Monday: { text: "OS", bg: "from-purple-600 via-purple-500 to-purple-400" },
-    Tuesday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-    Wednesday: { text: "CG", bg: "from-green-600 via-green-500 to-green-400" },
-    Thursday: { text: "CG", bg: "from-green-600 via-green-500 to-green-400" },
-    Friday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-  },
-  "01:30 PM\n—\n02:30 PM": {
-    Monday: { text: "BREAK", bg: "from-red-500 via-red-400 to-red-300" },
-    Tuesday: { text: "BREAK", bg: "from-red-500 via-red-400 to-red-300" },
-    Wednesday: {
-      text: "CG Lab 4",
-      bg: "from-green-700 via-green-600 to-green-500",
-    },
-    Thursday: { text: "BREAK", bg: "from-red-500 via-red-400 to-red-300" },
-    Friday: { text: "BREAK", bg: "from-red-500 via-red-400 to-red-300" },
-  },
-  "02:30 PM\n—\n03:30 PM": {
-    Monday: {
-      text: "CG Lab 4",
-      bg: "from-green-700 via-green-600 to-green-500",
-    },
-    Tuesday: {
-      text: "CG Lab 4",
-      bg: "from-green-700 via-green-600 to-green-500",
-    },
-    Wednesday: { text: "BREAK", bg: "from-red-500 via-red-400 to-red-300" },
-    Thursday: {
-      text: "CG Lab 4",
-      bg: "from-green-700 via-green-600 to-green-500",
-    },
-    Friday: {
-      text: "ML Lab 4",
-      bg: "from-orange-600 via-orange-500 to-orange-400",
-    },
-  },
-  "03:30 PM\n—\n04:30 PM": {
-    Monday: { text: "ML", bg: "from-orange-600 via-orange-500 to-orange-400" },
-    Tuesday: {
-      text: "Linux Lab 4",
-      bg: "from-blue-700 via-blue-600 to-blue-500",
-    },
-    Wednesday: {
-      text: "Linux Lab 4",
-      bg: "from-blue-700 via-blue-600 to-blue-500",
-    },
-    Thursday: {
-      text: "ML",
-      bg: "from-orange-600 via-orange-500 to-orange-400",
-    },
-    Friday: {
-      text: "Linux Lab 4",
-      bg: "from-blue-700 via-blue-600 to-blue-500",
-    },
-  },
-  "04:30 PM\n—\n05:30 PM": {
-    Monday: {
-      text: "ML Lab 4",
-      bg: "from-orange-600 via-orange-500 to-orange-400",
-    },
-    Tuesday: { text: "", bg: "from-gray-800 to-gray-700" },
-    Wednesday: {
-      text: "ML",
-      bg: "from-orange-600 via-orange-500 to-orange-400",
-    },
-    Thursday: {
-      text: "Linux Lab 4",
-      bg: "from-blue-700 via-blue-600 to-blue-500",
-    },
-    Friday: { text: "ML", bg: "from-orange-600 via-orange-500 to-orange-400" },
-  },
-};
-
 interface Student {
   id: string;
   name: string;
@@ -137,7 +46,6 @@ interface Student {
   profilePicture?: string;
 }
 
-// Extract subjects for a specific day
 const getSubjectsForDay = (schedule: any, dayName: string) => {
   const subjects: Array<{ time: string; subject: string; bg: string }> = [];
 
@@ -181,22 +89,22 @@ export default function AttendanceManager() {
     text: string;
   } | null>(null);
   const isMobile = useIsMobile();
-  const [timetableSlots, setTimetableSlots] = useState<any[]>([]);
-  const [timetableSchedule, setTimetableSchedule] = useState<any>(E1Schedule); // Fallback to hardcoded
+  const { user } = useAuth();
+  const [sectionName, setSectionName] = useState("");
+  const [timetableSchedule, setTimetableSchedule] = useState<any>({});
 
   // Fetch timetable from API
   useEffect(() => {
     const fetchTimetable = async () => {
       try {
-        const response = await fetch(getApiUrl("/api/timetable/E1"), {
+        const response = await fetch(getApiUrl("/api/timetable"), {
           credentials: "include",
         });
 
         if (response.ok) {
           const data = await response.json();
           if (data.success && data.data) {
-            setTimetableSlots(data.data);
-
+            setSectionName(data.sectionName || "");
             // Build schedule object from API data
             const schedule: Record<
               string,
@@ -223,7 +131,6 @@ export default function AttendanceManager() {
         }
       } catch (error) {
         console.error("Failed to fetch timetable:", error);
-        // Keep using hardcoded E1Schedule as fallback
       }
     };
 
@@ -344,7 +251,7 @@ export default function AttendanceManager() {
     const fetchStudents = async () => {
       try {
         // Fetch students for the user's section
-        const response = await fetch(getApiUrl("/api/bulk-users/e1-students"), {
+        const response = await fetch(getApiUrl("/api/bulk-users/students"), {
           credentials: "include",
         });
 
@@ -755,6 +662,7 @@ export default function AttendanceManager() {
       <div className="min-h-screen bg-white pb-24">
         <div className="px-4 pt-4 space-y-4">
           <MobileAttendanceHeader
+            sectionName={sectionName || user?.class || "Class attendance"}
             dayName={dayName}
             selectedDate={date}
             stats={stats}
@@ -982,7 +890,7 @@ export default function AttendanceManager() {
           <h2 className="text-2xl font-black text-gray-900 tracking-tight">
             Attendance Management
           </h2>
-          <p className="text-gray-500 font-medium">E1 Section • {dayName}</p>
+          <p className="text-gray-500 font-medium">{sectionName || user?.class || "Class attendance"} · {dayName}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

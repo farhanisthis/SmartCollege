@@ -1,7 +1,3 @@
-
-import fetch from "node-fetch";
-import FormData from "form-data";
-
 async function reproduceIssue() {
   console.log("Starting reproduction script...");
   

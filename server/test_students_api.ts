@@ -13,13 +13,12 @@ async function testStudentsAPI() {
   const apiUrl = "http://localhost:10000/api/bulk-users/e1-students";
 
   try {
-    const response = await fetch(apiUrl, {
-      credentials: "include" as any,
-    });
+    const cookie = process.env.SMARTCOLLEGE_TEST_COOKIE;
+    const response = await fetch(apiUrl, { headers: cookie ? { Cookie: cookie } : undefined });
 
     console.log(`Status: ${response.status}`);
 
-    const data = await response.json();
+    const data = await response.json() as { students?: unknown[] };
     console.log("\nResponse data:");
     console.log(JSON.stringify(data, null, 2));
 

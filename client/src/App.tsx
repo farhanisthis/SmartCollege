@@ -6,6 +6,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "./lib/auth.tsx";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { WebSocketProvider } from "@/contexts/WebSocketContext";
+import AdminPage from "@/pages/admin";
+import { useAuth } from "@/hooks/use-auth";
+import { Redirect } from "wouter";
 import Dashboard from "@/pages/dashboard";
 import Login from "@/pages/login";
 import Profile from "@/pages/profile";
@@ -13,10 +16,18 @@ import Preferences from "@/pages/preferences";
 import ProtectedRoute from "@/components/auth/protected-route";
 import NotFound from "@/pages/not-found";
 
+function WorkspaceHome() {
+  const { user } = useAuth();
+  return user?.role === "admin" ? <Redirect to="/admin" replace /> : <Dashboard />;
+}
+
 function Router() {
   return (
     <Switch>
       <Route path="/login" component={Login} />
+      <Route path="/admin">
+        <ProtectedRoute><AdminPage /></ProtectedRoute>
+      </Route>
       <Route path="/profile">
         <ProtectedRoute>
           <Profile />
@@ -29,7 +40,7 @@ function Router() {
       </Route>
       <Route path="/">
         <ProtectedRoute>
-          <Dashboard />
+          <WorkspaceHome />
         </ProtectedRoute>
       </Route>
       <Route component={NotFound} />
@@ -40,7 +51,7 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider defaultTheme="dark" storageKey="smartupdates-ui-theme">
+      <ThemeProvider defaultTheme="system" storageKey="smartupdates-ui-theme">
         <TooltipProvider>
           <AuthProvider>
             <WebSocketProvider>

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { User } from "@shared/schema";
+import { getApiUrl, queryClient } from "./queryClient";
 
 interface AuthUser {
   id: string;
@@ -28,10 +28,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     checkAuth();
   }, []);
 
-  const getApiUrl = (endpoint: string) => {
-    const apiBase = import.meta.env.VITE_API_URL || "";
-    return `${apiBase}${endpoint}`;
-  };
 
   const checkAuth = async () => {
     try {
@@ -61,25 +57,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || "Login failed");
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || "Sign-in failed. Please try again.");
     }
 
     const data = await response.json();
+    queryClient.clear();
     setUser(data.user);
   };
 
   const logout = async () => {
-    try {
-      await fetch(getApiUrl("/api/auth/logout"), {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch (error) {
-      console.error("Logout error:", error);
-    } finally {
-      setUser(null);
-    }
+    const response = await fetch(getApiUrl("/api/auth/logout"), {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!response.ok) throw new Error("Failed to sign out");
+    queryClient.clear();
+    setUser(null);
   };
 
   return (

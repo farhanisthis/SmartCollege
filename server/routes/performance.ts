@@ -1,3 +1,4 @@
+import { getSection, sectionRoster } from "../lib/academics";
 import { Router } from "express";
 import {
   AssignmentSubmissionModel,
@@ -10,12 +11,6 @@ import {
 import { nanoid } from "nanoid";
 
 const router = Router();
-
-// Helper to extract section from class string
-function getSection(classStr: string): string | null {
-  const match = classStr.match(/\b(E1|E2|M1|M2)\b/);
-  return match ? match[1] : null;
-}
 
 // Middleware to check if user is authenticated and populate class
 const requireAuth = async (req: any, res: any, next: any) => {
@@ -713,8 +708,16 @@ router.post("/attendance", requireAuth, async (req: any, res: any) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    // Mark attendance (for CRs) - Updated to use AttendanceModel
+    const section = getSection(user.class);
     const attendanceDate = new Date(date);
+    if (!section || typeof targetUserId !== "string" || Number.isNaN(attendanceDate.getTime()) ||
+        typeof subject !== "string" || !subject.trim() || !["present", "absent"].includes(status)) {
+      return res.status(400).json({ error: "Enter a valid student, date, subject, and status." });
+    }
+    if (!await UserModel.exists({ ...sectionRoster(section), _id: targetUserId })) {
+      return res.status(403).json({ error: "This student belongs to another section." });
+    }
+    attendanceDate.setUTCHours(0, 0, 0, 0);
 
     // Update or create attendance record
     await AttendanceModel.findOneAndUpdate(
@@ -726,7 +729,7 @@ router.post("/attendance", requireAuth, async (req: any, res: any) => {
       {
         $setOnInsert: {
           _id: nanoid(),
-          classSection: "E1", // Default to E1 if not provided (legacy route)
+          classSection: section,
           createdAt: new Date()
         },
         $set: {
@@ -756,19 +759,18 @@ router.get("/attendance/class", requireAuth, async (req: any, res: any) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    // Get all students in the same class (E1 section)
-    const students = await UserModel.find({
-      role: "student",
-      // Assuming all students are in E1 for now, or filter by class if needed
-    });
-
-    // Get daily attendance record for the specified date
-
-    // Get attendance records for the specified date
-    const query: any = {
-      date: new Date(date as string),
+    const section = getSection(user.class);
+    const attendanceDate = new Date(date as string);
+    if (!section || Number.isNaN(attendanceDate.getTime())) {
+      return res.status(400).json({ error: "Enter a valid class section and date." });
+    }
+    attendanceDate.setUTCHours(0, 0, 0, 0);
+    const students = await UserModel.find(sectionRoster(section));
+    const query: { date: Date; classSection: string; subject?: string } = {
+      date: attendanceDate,
+      classSection: section,
     };
-    if (subject) {
+    if (typeof subject === "string" && subject) {
       query.subject = subject;
     }
 
@@ -778,10 +780,10 @@ router.get("/attendance/class", requireAuth, async (req: any, res: any) => {
     for (const student of students) {
       let status = "not_marked";
       
-      const studentIdentifier = student.rollNumber || student._id;
+      const identifiers = new Set([student._id, student.rollNumber, student.enrollment].filter(Boolean));
       
       // Find records for this student
-      const studentRecords = attendanceRecords.filter(r => r.studentId === studentIdentifier);
+      const studentRecords = attendanceRecords.filter(r => identifiers.has(r.studentId));
       
       if (studentRecords.length > 0) {
           if (subject) {
@@ -1038,54 +1040,5 @@ router.post(
     }
   }
 );
-
-// Debug endpoint to fix existing presentation scores
-router.post("/debug/fix-presentation-scores", async (req: any, res: any) => {
-  try {
-    console.log("Fixing existing presentation scores...");
-
-    // Find all presentation records with score of 85 (the hardcoded ones)
-    const presentationsToFix = await PresentationModel.find({
-      status: "completed",
-      score: 85,
-    });
-
-    console.log(
-      `Found ${presentationsToFix.length} presentations with hardcoded score of 85`
-    );
-
-    let updatedCount = 0;
-
-    for (const presentation of presentationsToFix) {
-      // Generate realistic score (65-100% range like sample data)
-      const scorePercentage = 0.65 + Math.random() * 0.35;
-      const score = Math.round(100 * scorePercentage);
-
-      presentation.score = score;
-      presentation.feedback =
-        score > 85
-          ? "Outstanding presentation! Clear delivery and excellent content."
-          : score > 70
-          ? "Good presentation. Work on confidence and eye contact."
-          : "Needs improvement in content organization and delivery.";
-
-      await presentation.save();
-      updatedCount++;
-
-      console.log(
-        `Updated presentation ${presentation._id} with new score: ${score}`
-      );
-    }
-
-    res.json({
-      message: "Presentation scores updated successfully",
-      totalFound: presentationsToFix.length,
-      totalUpdated: updatedCount,
-    });
-  } catch (error) {
-    console.error("Error fixing presentation scores:", error);
-    res.status(500).json({ error: "Failed to fix presentation scores" });
-  }
-});
 
 export default router;

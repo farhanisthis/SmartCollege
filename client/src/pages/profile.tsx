@@ -482,7 +482,7 @@ export default function Profile() {
                       />
                       <Avatar className="h-full w-full">
                         <AvatarImage
-                          src={profileData.user.profilePicture || ""}
+                          src={profileData.user.profilePicture?.startsWith("/") ? getApiUrl(profileData.user.profilePicture) : profileData.user.profilePicture}
                           alt={profileData.user.name}
                           className="object-cover"
                         />

@@ -4,7 +4,7 @@ import fs from "fs";
 import { randomUUID } from "crypto";
 
 // Ensure uploads directory exists
-const uploadsDir = path.join(process.cwd(), "uploads");
+export const uploadsDir = path.resolve(process.env.UPLOAD_DIR || "uploads");
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
@@ -63,14 +63,15 @@ export function getFileUrl(filename: string): string {
   return `/api/files/${filename}`;
 }
 
-export function getFilePath(filename: string): string {
+export function getFilePath(filename: string): string | undefined {
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(filename)) return undefined;
   return path.join(uploadsDir, filename);
 }
 
 export function deleteFile(filename: string): boolean {
   try {
     const filePath = getFilePath(filename);
-    if (fs.existsSync(filePath)) {
+    if (filePath && fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
       return true;
     }

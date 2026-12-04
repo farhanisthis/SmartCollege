@@ -1,3 +1,5 @@
+import { Subject } from "../models/Subject";
+import { getSection, readTimetable, sectionRoster } from "../lib/academics";
 import express, { Request, Response, NextFunction } from "express";
 import { AttendanceModel, UserModel } from "../models/mongodb";
 import { nanoid } from "nanoid";
@@ -16,158 +18,17 @@ interface AuthenticatedRequest extends Request {
     userId: string;
     role: string;
     username: string;
+    enrollment?: string;
+    rollNumber?: string;
     class?: string;
   };
 }
 
 const router = express.Router();
 
-// Helper to extract section from class string
-function getSection(classStr: string): string | null {
-  const match = classStr.match(/\b(E1|E2|M1|M2)\b/);
-  return match ? match[1] : null;
-}
-
-// Helper function to get subjects for a given day of the week
-function getSubjectsForDay(dayOfWeek: string): string[] {
-  // E1 Timetable Data
-  // TODO: Make timetable dynamic per section
-  const E1Schedule: Record<
-    string,
-    Record<string, { text: string; bg: string }>
-  > = {
-    "10:30 AM—11:30 AM": {
-      Monday: {
-        text: "CG",
-        bg: "from-green-600 via-green-500 to-green-400",
-      },
-      Thursday: {
-        text: "CC",
-        bg: "from-blue-600 via-blue-500 to-blue-400",
-      },
-    },
-    // ... (rest of schedule omitted for brevity, keeping existing structure)
-    // NOTE: In a real generalized system, Timetable should be fetched from DB based on section.
-    // For now, we assume E1 schedule or use it as fallback.
-    "11:30 AM—12:30 PM": {
-      Monday: { text: "CG", bg: "from-blue-600 via-blue-500 to-blue-400" },
-      Tuesday: {
-        text: "CG",
-        bg: "from-green-600 via-green-500 to-green-400",
-      },
-      Wednesday: {
-        text: "OS",
-        bg: "from-purple-600 via-purple-500 to-purple-400",
-      },
-      Thursday: {
-        text: "OS",
-        bg: "from-purple-600 via-purple-500 to-purple-400",
-      },
-      Friday: {
-        text: "OS",
-        bg: "from-purple-600 via-purple-500 to-purple-400",
-      },
-    },
-    "12:30 PM—01:30 PM": {
-      Monday: {
-        text: "OS",
-        bg: "from-purple-600 via-purple-500 to-purple-400",
-      },
-      Tuesday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-      Wednesday: {
-        text: "CG",
-        bg: "from-green-600 via-green-500 to-green-400",
-      },
-      Thursday: {
-        text: "CG",
-        bg: "from-green-600 via-green-500 to-green-400",
-      },
-      Friday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-    },
-    "01:30 PM—02:30 PM": {
-      Wednesday: {
-        text: "CG Lab 4",
-        bg: "from-green-700 via-green-600 to-green-500",
-      },
-    },
-    "02:30 PM—03:30 PM": {
-      Monday: {
-        text: "CG Lab 4",
-        bg: "from-green-700 via-green-600 to-green-500",
-      },
-      Tuesday: {
-        text: "CG Lab 4",
-        bg: "from-green-700 via-green-600 to-green-500",
-      },
-      Thursday: {
-        text: "CG Lab 4",
-        bg: "from-green-700 via-green-600 to-green-500",
-      },
-      Friday: {
-        text: "ML Lab 4",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-    },
-    "03:30 PM—04:30 PM": {
-      Monday: {
-        text: "ML",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-      Tuesday: {
-        text: "Linux Lab 4",
-        bg: "from-blue-700 via-blue-600 to-blue-500",
-      },
-      Wednesday: {
-        text: "Linux Lab 4",
-        bg: "from-blue-700 via-blue-600 to-blue-500",
-      },
-      Thursday: {
-        text: "ML",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-      Friday: {
-        text: "Linux Lab 4",
-        bg: "from-blue-700 via-blue-600 to-blue-500",
-      },
-    },
-    "04:30 PM—05:30 PM": {
-      Monday: {
-        text: "ML Lab 4",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-      Wednesday: {
-        text: "ML",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-      Thursday: {
-        text: "Linux Lab 4",
-        bg: "from-blue-700 via-blue-600 to-blue-500",
-      },
-      Friday: {
-        text: "ML",
-        bg: "from-orange-600 via-orange-500 to-orange-400",
-      },
-    },
-  };
-
-  // Extract unique subjects for the day
-  const subjects = new Set<string>();
-
-  Object.entries(E1Schedule).forEach(([timeSlot, schedule]) => {
-    const daySchedule = schedule[dayOfWeek];
-    if (daySchedule && daySchedule.text) {
-      subjects.add(daySchedule.text);
-    }
-  });
-
-  return Array.from(subjects);
-}
-
 // Authentication middleware to populate req.user from session
 const requireAuth = async (req: any, res: Response, next: NextFunction) => {
   console.log(`[Attendance Auth] Checking auth for ${req.method} ${req.path}`);
-  console.log(`[Attendance Auth] Headers Cookie: ${req.headers.cookie}`);
-  console.log(`[Attendance Auth] Session ID: ${req.sessionID}`);
   console.log(`[Attendance Auth] Session UserID: ${req.session?.userId}`);
 
   if (!req.session.userId) {
@@ -187,6 +48,8 @@ const requireAuth = async (req: any, res: Response, next: NextFunction) => {
         userId: user.id,
         role: user.role,
         username: user.username,
+        enrollment: user.enrollment,
+        rollNumber: user.rollNumber,
         class: user.class
     };
     
@@ -217,6 +80,7 @@ const requireCRRole = (
 router.get(
   "/daily",
   requireAuth,
+  requireCRRole,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { date } = req.query;
@@ -312,51 +176,36 @@ router.post(
       const attendanceDate = new Date(date);
       console.log(`Saving attendance for date: ${attendanceDate} by user: ${userId} in Section: ${section}`);
       
-      // Valid subject names from timetable
-      // Relaxed validation to allow for dynamic subjects (Sixth Semester)
-      /*
-      const validSubjects = [
-        "Data Warehousing & Data Mining",
-        "DWDM",
-        "e-Commerce",
-        "e-com",
-        "Internet of Things",
-        "IOT",
-        "IOT Lab1",
-        "Data Visualization & Analytics",
-        "DVA",
-        "DVA 311",
-        "DVA Lab 4",
-        "Deep Learning with Python",
-        "DL",
-        "DL 312",
-        "DL Lab 5",
-        "Major Project",
-        "MP",
-        "MP 212",
-        "MP Lab1",
-      ];
-      */
+      if (Number.isNaN(attendanceDate.getTime()) || typeof attendance !== "object" || Array.isArray(attendance)) {
+        return res.status(400).json({ success: false, error: "Enter a valid date and attendance records." });
+      }
+      const [schedule, students] = await Promise.all([
+        readTimetable(section),
+        UserModel.find(sectionRoster(section)).select("_id").lean(),
+      ]);
+      const studentIds = new Set(students.map((student) => student._id));
+      attendanceDate.setUTCHours(0, 0, 0, 0);
+      const day = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(attendanceDate);
+      const scheduledSubjects = [...new Set(schedule.filter((slot) => slot.day === day).map((slot) => slot.subjectCode))];
+      if (Object.keys(attendance).some((studentId) => !studentIds.has(studentId))) {
+        return res.status(400).json({ success: false, error: "Attendance can only be saved for students in your section." });
+      }
 
       // Prepare bulk operations
       const operations: any[] = [];
 
       // Validate and process attendance data
       Object.entries(attendance).forEach(([studentId, statusOrSubjects]: [string, any]) => {
-         // ... existing validation logic ...
-         if (!studentId || typeof studentId !== "string" || studentId.trim().length < 5) return;
-
          let subjectsData: Array<{subjectName: string; status: "present" | "absent"}> = [];
 
          if (typeof statusOrSubjects === "string") {
-            const dayOfWeek = format(attendanceDate, "EEEE");
-            const subjects = getSubjectsForDay(dayOfWeek);
+            const subjects = scheduledSubjects;
             const status = (statusOrSubjects.toLowerCase() === "present" || statusOrSubjects.toLowerCase() === "p") ? "present" : "absent";
             
             subjects.forEach(subject => {
                 subjectsData.push({ subjectName: subject, status });
             });
-         } else if (typeof statusOrSubjects === "object") {
+         } else if (statusOrSubjects && typeof statusOrSubjects === "object") {
             Object.entries(statusOrSubjects).forEach(([subject, status]: [string, any]) => {
                 // Check if status is defined
                 if (status === undefined || status === null) return;
@@ -454,16 +303,9 @@ router.get(
                classSection: section
           };
 
-          // If user is a student, only fetch their records to be efficient and secure
-          // Logic: If they are NOT CR, they are likely a student.
-          // We can try matching by userId or username/enrollment
-          if (req.user?.role !== 'cr') {
-             // We'll search for records that might match their ID or username (enrollment)
-             recordsQuery.$or = [
-                 { studentId: req.user?.userId },
-                 { studentId: req.user?.username }
-             ];
-             // If we had enrollment field in req.user, we'd use that too.
+          if (req.user?.role !== "cr") {
+            const identifiers = [req.user?.userId, req.user?.username, req.user?.enrollment, req.user?.rollNumber].filter(Boolean);
+            recordsQuery.studentId = { $in: identifiers };
           }
 
           const records = await AttendanceModel.find(recordsQuery).lean();
@@ -690,139 +532,17 @@ router.get(
         });
       }
 
-      const dayOfWeek = format(new Date(date as string), "EEEE"); // Monday, Tuesday, etc.
+      const selectedDay = new Date(date as string);
+      if (Number.isNaN(selectedDay.getTime())) return res.status(400).json({ success: false, error: "Enter a valid date." });
+      const dayOfWeek = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(selectedDay);
 
-      // E1 Timetable Data
-      const E1Schedule: Record<
-        string,
-        Record<string, { text: string; bg: string }>
-      > = {
-        "10:30 AM—11:30 AM": {
-          Monday: {
-            text: "CG",
-            bg: "from-green-600 via-green-500 to-green-400",
-          },
-          Thursday: {
-            text: "CC",
-            bg: "from-blue-600 via-blue-500 to-blue-400",
-          },
-        },
-        "11:30 AM—12:30 PM": {
-          Monday: { text: "CG", bg: "from-blue-600 via-blue-500 to-blue-400" },
-          Tuesday: {
-            text: "CG",
-            bg: "from-green-600 via-green-500 to-green-400",
-          },
-          Wednesday: {
-            text: "OS",
-            bg: "from-purple-600 via-purple-500 to-purple-400",
-          },
-          Thursday: {
-            text: "OS",
-            bg: "from-purple-600 via-purple-500 to-purple-400",
-          },
-          Friday: {
-            text: "OS",
-            bg: "from-purple-600 via-purple-500 to-purple-400",
-          },
-        },
-        "12:30 PM—01:30 PM": {
-          Monday: {
-            text: "OS",
-            bg: "from-purple-600 via-purple-500 to-purple-400",
-          },
-          Tuesday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-          Wednesday: {
-            text: "CG",
-            bg: "from-green-600 via-green-500 to-green-400",
-          },
-          Thursday: {
-            text: "CG",
-            bg: "from-green-600 via-green-500 to-green-400",
-          },
-          Friday: { text: "CC", bg: "from-blue-600 via-blue-500 to-blue-400" },
-        },
-        "01:30 PM—02:30 PM": {
-          Wednesday: {
-            text: "CG Lab 4",
-            bg: "from-green-700 via-green-600 to-green-500",
-          },
-        },
-        "02:30 PM—03:30 PM": {
-          Monday: {
-            text: "CG Lab 4",
-            bg: "from-green-700 via-green-600 to-green-500",
-          },
-          Tuesday: {
-            text: "CG Lab 4",
-            bg: "from-green-700 via-green-600 to-green-500",
-          },
-          Thursday: {
-            text: "CG Lab 4",
-            bg: "from-green-700 via-green-600 to-green-500",
-          },
-          Friday: {
-            text: "ML Lab 4",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-        },
-        "03:30 PM—04:30 PM": {
-          Monday: {
-            text: "ML",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-          Tuesday: {
-            text: "Linux Lab 4",
-            bg: "from-blue-700 via-blue-600 to-blue-500",
-          },
-          Wednesday: {
-            text: "Linux Lab 4",
-            bg: "from-blue-700 via-blue-600 to-blue-500",
-          },
-          Thursday: {
-            text: "ML",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-          Friday: {
-            text: "Linux Lab 4",
-            bg: "from-blue-700 via-blue-600 to-blue-500",
-          },
-        },
-        "04:30 PM—05:30 PM": {
-          Monday: {
-            text: "ML Lab 4",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-          Wednesday: {
-            text: "ML",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-          Thursday: {
-            text: "Linux Lab 4",
-            bg: "from-blue-700 via-blue-600 to-blue-500",
-          },
-          Friday: {
-            text: "ML",
-            bg: "from-orange-600 via-orange-500 to-orange-400",
-          },
-        },
-      };
-
-      // Extract subjects for the day
-      const subjects: Array<{ time: string; subject: string; bg: string }> = [];
-
-      Object.entries(E1Schedule).forEach(([timeSlot, schedule]) => {
-        const daySchedule = schedule[dayOfWeek];
-        if (daySchedule && daySchedule.text) {
-          subjects.push({
-            time: timeSlot,
-            subject: daySchedule.text,
-            bg: daySchedule.bg,
-          });
-        }
-      });
-
-      console.log(`Timetable for ${dayOfWeek}:`, subjects.length, "subjects");
+      const section = getSection(req.user?.class || "");
+      const schedule = section ? await readTimetable(section) : [];
+      const subjects = schedule.filter((slot) => slot.day === dayOfWeek).map((slot) => ({
+        time: slot.timeSlot,
+        subject: slot.subjectCode,
+        bg: slot.subject.color,
+      }));
 
       res.json({
         success: true,
@@ -948,6 +668,57 @@ router.post(
   }
 );
 
+async function saveImportedAttendance(
+  students: StudentAttendanceEntry[],
+  date: Date,
+  section: string,
+  userId: string,
+) {
+  const [roster, subjects] = await Promise.all([
+    UserModel.find(sectionRoster(section)).select("enrollment rollNumber").lean(),
+    Subject.find({ active: true, section }).select("code name").lean(),
+  ]);
+  const normalize = (value: string) => value.trim().toLowerCase();
+  const subjectCodes = new Map(subjects.flatMap((subject) => [
+    [normalize(subject.code), subject.code] as const,
+    [normalize(subject.name), subject.code] as const,
+  ]));
+  const operations: Parameters<typeof AttendanceModel.bulkWrite>[0] = [];
+  const matched = new Set<string>();
+  const unmatched: { name: string; rollNumber?: string }[] = [];
+  const subjectsSaved = new Set<string>();
+  for (const student of students) {
+    const key = normalize(student.rollNumber || student.studentId || "");
+    const matches = key ? roster.filter((entry) =>
+      [entry._id, entry.enrollment, entry.rollNumber].some((id) => id && normalize(id) === key),
+    ) : [];
+    const entry = matches.length === 1 ? matches[0] : undefined;
+    const records = Object.entries(student.subjects || {}).flatMap(([name, status]) => {
+      const subject = subjectCodes.get(normalize(name));
+      if (!subject || (status !== "present" && status !== "absent")) return [];
+      return [{ subject, status }];
+    });
+    if (!entry || !records.length) {
+      unmatched.push({ name: student.studentName, rollNumber: student.rollNumber });
+      continue;
+    }
+    matched.add(entry._id);
+    for (const { subject, status } of records) {
+      subjectsSaved.add(subject);
+      operations.push({ updateOne: {
+        filter: { studentId: entry._id, date, subject },
+        update: {
+          $setOnInsert: { _id: nanoid(), createdAt: new Date() },
+          $set: { status, classSection: section, markedBy: userId, updatedAt: new Date() },
+        },
+        upsert: true,
+      } });
+    }
+  }
+  if (operations.length) await AttendanceModel.bulkWrite(operations);
+  return { savedCount: matched.size, unmatched, subjectsSaved: [...subjectsSaved] };
+}
+
 // Upload attendance text for AI processing
 router.post(
   "/upload-text",
@@ -976,10 +747,11 @@ router.post(
 
       // Step 1: Process attendance text using AI (no OCR needed)
       console.log(`[Text Upload] Step 1: Processing attendance data with AI`);
+      const section = getSection(req.user?.class || "");
+      if (!section || !req.user?.userId) return res.status(400).json({ success: false, error: "Assign this account to a class section first." });
+      const catalog = await Subject.find({ active: true, section }).select("code name").lean();
       const processingResult = await processAttendanceSheet(
-        attendanceText.trim(),
-        "manual-text-input",
-        overrideDate
+        attendanceText.trim(), "manual-text-input", overrideDate, { section, subjects: catalog }
       );
 
       if (!processingResult.success || !processingResult.data) {
@@ -991,189 +763,15 @@ router.post(
       }
 
       const parsedData = processingResult.data;
-      console.log(
-        `[Text Upload] AI processed data: ${parsedData.students.length} students, ${parsedData.subjects.length} subjects`
-      );
-
-      // Step 2: Use enrollment numbers directly (no database matching needed)
-      console.log(`[Text Upload] Step 2: Using enrollment numbers directly`);
-
-      // Step 3: Transform to attendance format using enrollment numbers
-      console.log(`[Text Upload] Step 3: Transforming to attendance format`);
-      const attendanceData: Record<string, Record<string, string>> = {};
-
-      parsedData.students.forEach((student: StudentAttendanceEntry) => {
-        if (student.rollNumber) {
-          // Use enrollment number directly as student ID
-          attendanceData[student.rollNumber] = student.subjects;
-          console.log(
-            `[Text Upload] Added student: ${student.rollNumber} (${student.studentName})`
-          );
-        } else {
-          console.warn(
-            `[Text Upload] Skipping student without enrollment number: ${student.studentName}`
-          );
-        }
-      });
-
-      // Step 4: Save attendance to database
-      console.log(`[Text Upload] Step 4: Saving attendance to database`);
       const attendanceDate = overrideDate || parsedData.date;
-      console.log(`[Text Upload] Using date: ${attendanceDate}`);
-      const userId = req.user?.userId;
-
-      // Use the existing save logic (similar to save-day endpoint)
-      const validSubjects = [
-        "Data Warehousing & Data Mining",
-        "DWDM",
-        "e-Commerce",
-        "e-com",
-        "Internet of Things",
-        "IOT",
-        "IOT Lab1",
-        "Data Visualization & Analytics",
-        "DVA",
-        "DVA 311",
-        "DVA Lab 4",
-        "Deep Learning with Python",
-        "DL",
-        "DL 312",
-        "DL Lab 5",
-        "Major Project",
-        "MP",
-        "MP 212",
-        "MP Lab1",
-      ];
-
-      const validateStatus = (status: string | unknown): "present" | "absent" => {
-        if (typeof status === "string") {
-          const normalizedStatus = status.toLowerCase().trim();
-          if (normalizedStatus === "present" || normalizedStatus === "p") {
-            return "present";
-          } else if (
-            normalizedStatus === "absent" ||
-            normalizedStatus === "a"
-          ) {
-            return "absent";
-          }
-        }
-        return "absent";
-      };
-
-      // Convert full subject names to frontend-expected short names
-      const convertToFrontendSubjectName = (dbSubjectName: string): string => {
-        switch (dbSubjectName.toLowerCase()) {
-          case "data warehousing & data mining":
-          case "dwdm":
-            return "DWDM";
-          case "e-commerce":
-          case "e-com":
-            return "e-Commerce";
-          case "internet of things":
-          case "iot":
-            return "IOT";
-          case "iot lab1":
-            return "IOT Lab1";
-          case "data visualization & analytics":
-          case "dva":
-            return "DVA";
-          case "dva 311":
-            return "DVA 311";
-          case "dva lab 4":
-            return "DVA Lab 4";
-          case "deep learning with python":
-          case "dl":
-            return "DL";
-          case "dl 312":
-            return "DL 312";
-          case "dl lab 5":
-            return "DL Lab 5";
-          case "major project":
-          case "mp":
-            return "MP";
-          case "mp 212":
-            return "MP 212";
-          case "mp lab1":
-            return "MP Lab1";
-          default:
-            return dbSubjectName; // Return as-is if no mapping found
-        }
-      };
-
-      const students = Object.entries(attendanceData)
-        .map(([studentId, subjectsData]) => {
-          const subjectsArray = Object.entries(subjectsData)
-            .filter(([subject, _]: [string, string]) =>
-              validSubjects.some(
-                (vs: string) =>
-                  vs.toLowerCase() === subject.toLowerCase() ||
-                  subject.toLowerCase().includes(vs.toLowerCase()) ||
-                  vs.toLowerCase().includes(subject.toLowerCase())
-              )
-            )
-            .map(([subjectName, status]: [string, string]) => ({
-              subjectName: convertToFrontendSubjectName(subjectName),
-              status: validateStatus(status),
-              timestamp: new Date(),
-            }));
-
-          return subjectsArray.length > 0
-            ? {
-                studentId,
-                subjects: subjectsArray,
-              }
-            : null;
-        })
-        .filter(
-          (student): student is NonNullable<typeof student> => student !== null
-        );
-
-      // Save to database
-      const operations: any[] = [];
-      const attendanceDateObj = new Date(attendanceDate);
-
-      // Flatten students data for bulk write
-      students.forEach(student => {
-          student.subjects.forEach(subj => {
-              operations.push({
-                  updateOne: {
-                      filter: {
-                          studentId: student.studentId,
-                          date: attendanceDateObj,
-                          subject: subj.subjectName
-                      },
-                      update: {
-                          $setOnInsert: {
-                              _id: nanoid(),
-                              createdAt: new Date()
-                          },
-                          $set: {
-                              status: subj.status,
-                              classSection: "E1", // Default/Implicit
-                              markedBy: userId || "system-text-upload",
-                              updatedAt: new Date()
-                          }
-                      },
-                      upsert: true
-                  }
-              });
-          });
-      });
-
-      if (operations.length > 0) {
-          await AttendanceModel.bulkWrite(operations);
-      }
-      
-      // Stub for response compatibility
-      const attendanceRecord = { _id: "bulk-update-" + attendanceDate.getTime() };
-
-      console.log(
-        `[Text Upload] Attendance saved successfully: ${attendanceRecord._id}`
-      );
-
+      const dateKey = new Date(attendanceDate);
+      if (Number.isNaN(dateKey.getTime())) return res.status(400).json({ success: false, error: "Choose a valid attendance date." });
+      dateKey.setUTCHours(0, 0, 0, 0);
+      const { savedCount, unmatched, subjectsSaved } = await saveImportedAttendance(parsedData.students, dateKey, section, req.user.userId);
+      if (!savedCount) return res.status(400).json({ success: false, error: "No attendance matched registered students and subjects in your section.", unmatchedStudents: unmatched });
       const processedCount = parsedData.students.length;
-      const savedCount = Object.keys(attendanceData).length;
-      const skippedCount = processedCount - savedCount;
+      const skippedCount = unmatched.length;
+      const attendanceRecord = { _id: "bulk-update-" + dateKey.getTime() };
 
       // Return success response with processing details
       res.json({
@@ -1185,16 +783,11 @@ router.post(
           studentsProcessed: processedCount,
           studentsMatched: savedCount,
           studentsUnmatched: skippedCount,
-          subjectsFound: parsedData.subjects,
+          subjectsFound: subjectsSaved,
           processingNotes: parsedData.metadata?.processingNotes || [],
         },
         warnings: processingResult.warnings,
-        unmatchedStudents: parsedData.students
-          .filter((s: StudentAttendanceEntry) => !s.rollNumber)
-          .map((s: StudentAttendanceEntry) => ({
-            name: s.studentName,
-            rollNumber: s.rollNumber,
-          })),
+        unmatchedStudents: unmatched,
       });
     } catch (error) {
       console.error("[Text Upload] Error processing attendance text:", error);
@@ -1299,10 +892,11 @@ router.post(
 
       // Step 2: Process attendance data using AI
       console.log(`[Upload] Step 2: Processing attendance data with AI`);
+      const section = getSection(req.user?.class || "");
+      if (!section || !req.user?.userId) return res.status(400).json({ success: false, error: "Assign this account to a class section first." });
+      const catalog = await Subject.find({ active: true, section }).select("code name").lean();
       const processingResult = await processAttendanceSheet(
-        extractedText,
-        file.originalname,
-        overrideDate || date
+        extractedText, file.originalname, overrideDate || date, { section, subjects: catalog }
       );
 
       if (!processingResult.success || !processingResult.data) {
@@ -1314,191 +908,15 @@ router.post(
       }
 
       const parsedData = processingResult.data;
-      console.log(
-        `[Upload] AI processed data: ${parsedData.students.length} students, ${parsedData.subjects.length} subjects`
-      );
-
-      // Step 3: Use enrollment numbers directly (no database matching needed)
-      console.log(`[Upload] Step 3: Using enrollment numbers directly`);
-
-      // Step 4: Transform to attendance format using enrollment numbers
-      console.log(`[Upload] Step 4: Transforming to attendance format`);
-      const attendanceData: Record<string, Record<string, string>> = {};
-
-      parsedData.students.forEach((student: StudentAttendanceEntry) => {
-        if (student.rollNumber) {
-          // Use enrollment number directly as student ID (like manual attendance)
-          attendanceData[student.rollNumber] = student.subjects;
-          console.log(
-            `[Upload] Added student: ${student.rollNumber} (${student.studentName})`
-          );
-        } else {
-          console.warn(
-            `[Upload] Skipping student without enrollment number: ${student.studentName}`
-          );
-        }
-      });
-
-      // Step 5: Save attendance to database
-      console.log(`[Upload] Step 5: Saving attendance to database`);
       const attendanceDate = overrideDate || date || parsedData.date;
-      console.log(
-        `[Upload] Using date: ${attendanceDate} (override: ${overrideDate}, selected: ${date}, AI parsed: ${parsedData.date})`
-      );
-      const userId = req.user?.userId;
-
-      // Use the existing save logic (similar to save-day endpoint)
-      const validSubjects = [
-        "Data Warehousing & Data Mining",
-        "DWDM",
-        "e-Commerce",
-        "e-com",
-        "Internet of Things",
-        "IOT",
-        "IOT Lab1",
-        "Data Visualization & Analytics",
-        "DVA",
-        "DVA 311",
-        "DVA Lab 4",
-        "Deep Learning with Python",
-        "DL",
-        "DL 312",
-        "DL Lab 5",
-        "Major Project",
-        "MP",
-        "MP 212",
-        "MP Lab1",
-      ];
-
-      const validateStatus = (status: string | unknown): "present" | "absent" => {
-        if (typeof status === "string") {
-          const normalizedStatus = status.toLowerCase().trim();
-          if (normalizedStatus === "present" || normalizedStatus === "p") {
-            return "present";
-          } else if (
-            normalizedStatus === "absent" ||
-            normalizedStatus === "a"
-          ) {
-            return "absent";
-          }
-        }
-        return "absent";
-      };
-
-      // Convert full subject names to frontend-expected short names
-      const convertToFrontendSubjectName = (dbSubjectName: string): string => {
-        switch (dbSubjectName.toLowerCase()) {
-          case "data warehousing & data mining":
-          case "dwdm":
-            return "DWDM";
-          case "e-commerce":
-          case "e-com":
-            return "e-Commerce";
-          case "internet of things":
-          case "iot":
-            return "IOT";
-          case "iot lab1":
-            return "IOT Lab1";
-          case "data visualization & analytics":
-          case "dva":
-            return "DVA";
-          case "dva 311":
-            return "DVA 311";
-          case "dva lab 4":
-            return "DVA Lab 4";
-          case "deep learning with python":
-          case "dl":
-            return "DL";
-          case "dl 312":
-            return "DL 312";
-          case "dl lab 5":
-            return "DL Lab 5";
-          case "major project":
-          case "mp":
-            return "MP";
-          case "mp 212":
-            return "MP 212";
-          case "mp lab1":
-            return "MP Lab1";
-          default:
-            return dbSubjectName; // Return as-is if no mapping found
-        }
-      };
-
-      const students = Object.entries(attendanceData)
-        .map(([studentId, subjectsData]) => {
-          const subjectsArray = Object.entries(subjectsData)
-            .filter(([subject, _]: [string, string]) =>
-              validSubjects.some(
-                (vs: string) =>
-                  vs.toLowerCase() === subject.toLowerCase() ||
-                  subject.toLowerCase().includes(vs.toLowerCase()) ||
-                  vs.toLowerCase().includes(subject.toLowerCase())
-              )
-            )
-            .map(([subjectName, status]: [string, string]) => ({
-              subjectName: convertToFrontendSubjectName(subjectName),
-              status: validateStatus(status),
-              timestamp: new Date(),
-            }));
-
-          return subjectsArray.length > 0
-            ? {
-                studentId,
-                subjects: subjectsArray,
-              }
-            : null;
-        })
-        .filter(
-          (student): student is NonNullable<typeof student> => student !== null
-        );
-
-      // Save to database
-      const operations: any[] = [];
-      const attendanceDateObj = new Date(attendanceDate); // attendanceDate is string or date from logic above
-
-      // Flatten students data for bulk write
-      students.forEach(student => {
-          student.subjects.forEach(subj => {
-              operations.push({
-                  updateOne: {
-                      filter: {
-                          studentId: student.studentId,
-                          date: attendanceDateObj,
-                          subject: subj.subjectName
-                      },
-                      update: {
-                          $setOnInsert: {
-                              _id: nanoid(),
-                              createdAt: new Date()
-                          },
-                          $set: {
-                              status: subj.status,
-                              classSection: "E1", // Default/Implicit
-                              markedBy: userId || "system-upload",
-                              updatedAt: new Date()
-                          }
-                      },
-                      upsert: true
-                  }
-              });
-          });
-      });
-
-      if (operations.length > 0) {
-          await AttendanceModel.bulkWrite(operations);
-      }
-
-      // Stub for response compatibility
-      const attendanceRecord = { _id: "bulk-update-" + attendanceDateObj.getTime() };
-
-      console.log(
-        `[Upload] Attendance saved successfully: ${attendanceRecord._id}`
-      );
-
+      const dateKey = new Date(attendanceDate);
+      if (Number.isNaN(dateKey.getTime())) return res.status(400).json({ success: false, error: "Choose a valid attendance date." });
+      dateKey.setUTCHours(0, 0, 0, 0);
+      const { savedCount, unmatched, subjectsSaved } = await saveImportedAttendance(parsedData.students, dateKey, section, req.user.userId);
+      if (!savedCount) return res.status(400).json({ success: false, error: "No attendance matched registered students and subjects in your section.", unmatchedStudents: unmatched });
       const processedCount = parsedData.students.length;
-      const savedCount = Object.keys(attendanceData).length;
-      const skippedCount = processedCount - savedCount;
+      const skippedCount = unmatched.length;
+      const attendanceRecord = { _id: "bulk-update-" + dateKey.getTime() };
 
       // Return success response with processing details
       res.json({
@@ -1510,16 +928,11 @@ router.post(
           studentsProcessed: processedCount,
           studentsMatched: savedCount,
           studentsUnmatched: skippedCount,
-          subjectsFound: parsedData.subjects,
+          subjectsFound: subjectsSaved,
           processingNotes: parsedData.metadata?.processingNotes || [],
         },
         warnings: processingResult.warnings,
-        unmatchedStudents: parsedData.students
-          .filter((s: StudentAttendanceEntry) => !s.rollNumber)
-          .map((s: StudentAttendanceEntry) => ({
-            name: s.studentName,
-            rollNumber: s.rollNumber,
-          })),
+        unmatchedStudents: unmatched,
       });
     } catch (error) {
       console.error("[Upload] Error processing attendance sheet:", error);

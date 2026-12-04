@@ -16,7 +16,7 @@ import {
   textExtractionService,
   TextExtractionService,
 } from "./services/textExtraction";
-import { getWebSocketService } from "./services/websocket";
+import { getWebSocketService, initializeWebSocket } from "./services/websocket";
 import session from "express-session";
 import multer from "multer";
 import type { Request, Response, NextFunction } from "express";
@@ -25,9 +25,11 @@ import notificationRoutes from "./routes/notifications";
 import attendanceRoutes from "./routes/attendance";
 import bulkUsersRoutes from "./routes/bulk-users";
 import subjectsRoutes from "./routes/subjects";
+import adminRoutes from "./routes/admin";
 import timetableRoutes from "./routes/timetable";
 import { generatePerformanceInsight, summarizeText } from "./services/gemini";
-import { compare } from "bcrypt";
+import { matchesPassword } from "./lib/auth";
+import { randomBytes } from "node:crypto";
 
 // File upload error handler
 const handleUploadError = (
@@ -87,79 +89,47 @@ const requireCR = (req: any, res: any, next: any) => {
 };
 
 // All route and middleware definitions go here
-export async function registerRoutes(app: Express): Promise<Server> {
+export async function registerRoutes(app: Express, origins: string[]): Promise<Server> {
   // Enable trust proxy for Render (required for secure cookies)
   app.set("trust proxy", 1);
 
   // Session middleware setup (must be before all routes)
-  app.use(
-    session({
-      secret: process.env.SESSION_SECRET || "supersecretkey",
-      resave: false,
-      saveUninitialized: false,
-      cookie: {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production", // true in production
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax", // none for cross-site
-        maxAge: 1000 * 60 * 60 * 24, // 1 day
-      },
-    }),
-  );
+  const production = process.env.NODE_ENV === "production";
+  const sessionSecret = process.env.SESSION_SECRET;
+  if (production && !sessionSecret) throw new Error("SESSION_SECRET is required in production");
 
-  // Health check / root endpoint
-  app.get("/", (req, res) => {
-    res.json({
-      status: "ok",
-      message: "SmartCollege API Server is running",
-      version: "1.0.0",
-      timestamp: new Date().toISOString(),
-    });
+  const sessionMiddleware = session({
+    secret: sessionSecret || randomBytes(32).toString("hex"),
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: production,
+      sameSite: production ? "none" : "lax",
+      maxAge: 1000 * 60 * 60 * 24,
+    },
   });
+  app.use(sessionMiddleware);
 
   // Login route
   app.post("/api/auth/login", async (req, res) => {
     try {
-      let { username, password } = req.body;
-
-      // Trim whitespace to prevent copy-paste errors
-      username = typeof username === "string" ? username.trim() : username;
-      password = typeof password === "string" ? password.trim() : password;
-
-      console.log(`[Login Attempt] Username: '${username}'`);
-
+      const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
       if (!username || !password) {
-        return res
-          .status(400)
-          .json({ message: "Username and password required" });
+        return res.status(400).json({ message: "Username and password required" });
       }
 
-      // Find user by username
       const user = await storage.getUserByUsername(username);
-
-      console.log(`[Login Attempt] User found: ${!!user}`);
-
-      if (!user) {
-        console.log(`[Login Attempt] Failed: User not found`);
-        return res
-          .status(401)
-          .json({ message: "Invalid username or password" });
+      if (!user || !(await matchesPassword(password, user.password))) {
+        return res.status(401).json({ message: "Invalid username or password" });
       }
 
-      // Check password (support both hashed and legacy plain text)
-      const isMatch = await compare(password, user.password).catch(() => false);
-
-      if (!isMatch && user.password !== password) {
-        console.log(
-          `[Login Attempt] Failed: Password mismatch for user '${username}'`,
-        );
-        return res
-          .status(401)
-          .json({ message: "Invalid username or password" });
-      }
-
-      console.log(`[Login Attempt] Success for user '${username}'`);
-
-      // Set session
+      const previousSessionId = req.sessionID;
+      await new Promise<void>((resolve, reject) => {
+        req.session.regenerate((error) => error ? reject(error) : resolve());
+      });
+      getWebSocketService().disconnectSession(previousSessionId);
       req.session.userId = user.id;
       req.session.userRole = user.role;
       res.json({
@@ -179,10 +149,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.post("/api/auth/logout", (req, res) => {
+    const sessionId = req.sessionID;
     req.session.destroy((err) => {
       if (err) {
         return res.status(500).json({ message: "Logout failed" });
       }
+      getWebSocketService().disconnectSession(sessionId);
+      res.clearCookie("connect.sid");
       res.json({ message: "Logged out successfully" });
     });
   });
@@ -458,10 +431,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { category, limit, offset, search } = req.query;
 
       const updates = await storage.getUpdates({
-        category: category as string,
-        limit: limit ? parseInt(limit as string) : undefined,
-        offset: offset ? parseInt(offset as string) : undefined,
-        search: search as string,
+        category: typeof category === "string" && category !== "all" ? category : undefined,
+        limit: typeof limit === "string" ? Math.min(100, Math.max(1, parseInt(limit, 10) || 50)) : undefined,
+        offset: typeof offset === "string" ? Math.max(0, parseInt(offset, 10) || 0) : undefined,
+        search: typeof search === "string" ? search.trim().slice(0, 200) : undefined,
       });
 
       // Mark view status for current user
@@ -495,6 +468,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!hasViewed) {
         await storage.incrementViewCount(id);
         await storage.markAsViewed(req.session.userId!, id);
+        update.viewCount = (update.viewCount || 0) + 1;
       }
 
       update.hasViewed = true;
@@ -941,7 +915,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   );
 
   // --- New AI Features ---
-  app.post("/api/ai/performance-insight", async (req, res) => {
+  app.post("/api/ai/performance-insight", requireAuth, async (req, res) => {
     if (!req.session.userId) return res.status(401).send("Unauthorized");
     try {
       console.log("[API] Generating performance insight...");
@@ -954,7 +928,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/ai/summarize", async (req, res) => {
+  app.post("/api/ai/summarize", requireAuth, async (req, res) => {
     if (!req.session.userId) return res.status(401).send("Unauthorized");
     try {
       const { text } = req.body;
@@ -1017,7 +991,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Simple Gemini v1 test endpoint (no auth required for debugging)
-  app.get("/api/test/gemini-v1", async (req, res) => {
+  app.get("/api/test/gemini-v1", requireCR, async (req, res) => {
     try {
       console.log("[gemini-v1-test] Testing Gemini v1 API");
 
@@ -1071,7 +1045,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         req.session.userId,
       );
 
-      if (!fs.existsSync(filePath)) {
+      if (!filePath || !fs.existsSync(filePath)) {
         console.log("File not found:", filePath);
         return res.status(404).json({ message: "File not found" });
       }
@@ -1118,6 +1092,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
       }
 
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, no-store");
       res.sendFile(path.resolve(filePath));
     } catch (error) {
       console.error("File download error:", error);
@@ -1138,7 +1114,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         req.session.userId,
       );
 
-      if (!fs.existsSync(filePath)) {
+      if (!filePath || !fs.existsSync(filePath)) {
         console.log("File not found:", filePath);
         return res.status(404).json({ message: "File not found" });
       }
@@ -1164,6 +1140,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
 
       // Send file
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, no-store");
       res.sendFile(path.resolve(filePath));
     } catch (error) {
       console.error("File preview error:", error);
@@ -1189,6 +1167,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api/bulk-users", bulkUsersRoutes);
   app.use("/api/subjects", subjectsRoutes);
   app.use("/api/timetable", timetableRoutes);
+  app.use("/api/admin", adminRoutes);
 
   // Debug endpoint to test authentication
   app.get("/api/debug/auth", requireAuth, async (req, res) => {
@@ -1305,29 +1284,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Debug endpoint (no auth required) to check updates
-  app.get("/api/debug/check-assignments", async (req, res) => {
-    try {
-      const { UpdateModel } = await import("./models/mongodb");
-      const assignments = await UpdateModel.find({
-        category: "assignments",
-      }).lean();
-
-      res.json({
-        count: assignments.length,
-        assignments: assignments.map((a) => ({
-          id: a._id,
-          title: a.title,
-          dueDate: a.dueDate,
-          category: a.category,
-          subject: a.subject,
-        })),
-      });
-    } catch (error) {
-      res.status(500).json({ error: String(error) });
-    }
-  });
-
   // Update enhancement endpoint
   app.post("/api/updates/:id/enhance", async (req, res) => {
     if (!req.session.userId) {
@@ -1410,6 +1366,7 @@ Please provide a well-formatted, enhanced version with:
 
   // Timetable management routes
   app.use("/api/timetable", timetableRoutes);
+  app.use("/api/admin", adminRoutes);
 
   // Memory monitoring endpoint for debugging
   app.get("/api/health/memory", (req, res) => {
@@ -1444,5 +1401,6 @@ Please provide a well-formatted, enhanced version with:
   });
 
   const httpServer = createServer(app);
+  initializeWebSocket(httpServer, sessionMiddleware, origins);
   return httpServer;
 }

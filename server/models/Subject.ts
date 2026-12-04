@@ -6,6 +6,7 @@ export interface ISubject extends Document {
   type: "theory" | "lab";
   section: string;
   color: string;
+  teacherId?: string;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -31,8 +32,8 @@ const SubjectSchema: Schema = new Schema(
     section: {
       type: String,
       required: true,
-      default: "E1",
     },
+    teacherId: String,
     color: {
       type: String,
       required: true,

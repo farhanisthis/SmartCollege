@@ -59,7 +59,7 @@ Ensure these are set in your Render environment variables:
 - `NODE_ENV=production`
 - `MONGODB_URI=<your-mongodb-connection-string>`
 - `SESSION_SECRET=<your-secret-key>`
-- `CORS_ORIGIN=<your-netlify-url>` (optional, server allows all origins currently)
+- `CORS_ORIGIN=<your-netlify-url>` (required for a separately hosted frontend)
 
 ### Step 2: Get Your Render Backend URL
 
