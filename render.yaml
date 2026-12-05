@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: smartcollege
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm ci --prefix client --include=dev && npm ci --prefix server --include=dev && VITE_API_URL= npm run build --prefix client -- --mode selfhosted && npm run build --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
