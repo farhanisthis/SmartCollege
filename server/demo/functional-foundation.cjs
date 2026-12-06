@@ -59,8 +59,8 @@ async function run() {
 
     const student = await pageFor("student", "StudentDemo2026");
     await student.goto(base + "/?view=performance");
-    await student.getByText("Attendance", { exact: true }).first().click();
-    const dialog = student.getByRole("dialog");
+    await student.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Attendance", exact: true }).click();
+    const dialog = student.getByRole("main");
     await dialog.getByText("DB301", { exact: true }).first().waitFor();
     const history = await (await student.request.get(base + "/api/attendance/history?limit=50")).json();
     assert.match(JSON.stringify(history), new RegExp(date));
@@ -75,8 +75,8 @@ async function run() {
 
     console.log("PASS attendance, retry after validation error, student history and section boundaries");
 
-    await student.goto(base + "/");
-    await rep.goto(base + "/");
+    await student.goto(base + "/?view=updates");
+    await rep.getByRole("link", { name: "Class updates", exact: true }).click();
     const announcement = "Foundation showcase library hours";
     await button(rep, "New update").click();
     await rep.locator("#contextText").fill(`Announcement: ${announcement}. The library opens at nine on Monday.`);
@@ -136,6 +136,21 @@ async function run() {
     await teacher.reload();
     await teacher.getByText(/Foundation Studio 2/).waitFor({ state: "hidden" });
     console.log("PASS admin teaching assignment updates academic API");
+    const studentNav = student.getByRole("navigation", { name: "Workspace" });
+    await studentNav.getByRole("link", { name: "Overview" }).click();
+    await student.getByRole("heading", { name: /Welcome, Avery/ }).waitFor();
+    await student.getByRole("link", { name: /Overall attendance.*%/ }).waitFor();
+    await studentNav.getByRole("link", { name: "Attendance", exact: true }).click();
+    await student.getByText("Overall Attendance", { exact: true }).waitFor();
+    await studentNav.getByRole("link", { name: "Timetable", exact: true }).click();
+    await button(student, "Day").click();
+    await student.getByLabel("Day of week").selectOption("Sunday");
+    await student.getByText("No classes scheduled.").waitFor();
+    await button(student, "Week").click();
+    await student.getByText(/Foundation Studio 2/).waitFor();
+    await student.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    console.log("PASS student overview, dedicated attendance and responsive timetable navigation");
     console.log("PASS admin schedule create and edit, timetable visibility across three roles, grouped periods");
   } finally {
     for (const context of browser.contexts()) {

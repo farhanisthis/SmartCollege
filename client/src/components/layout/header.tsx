@@ -1,6 +1,6 @@
-import { GraduationCap, Wifi, WifiOff } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,21 +9,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/use-auth";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useWebSocket } from "@/contexts/WebSocketContext";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation } from "wouter";
 
 export default function Header() {
   const { user, logout } = useAuth();
   const isMobile = useIsMobile();
-  const { connected } = useWebSocket();
   const [, setLocation] = useLocation();
 
   const { toast } = useToast();
@@ -67,34 +60,6 @@ export default function Header() {
           </Link>
 
           <div className="flex items-center space-x-2">
-            {/* WebSocket Connection Status */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={`h-8 w-8 ${
-                    connected ? "text-green-500" : "text-red-500"
-                  }`}
-                  aria-label={connected ? "Live updates connected" : "Live updates disconnected"}
-                  data-testid="websocket-status"
-                >
-                  {connected ? (
-                    <Wifi className="h-4 w-4" />
-                  ) : (
-                    <WifiOff className="h-4 w-4" />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>
-                  {connected
-                    ? "Real-time updates connected"
-                    : "Real-time updates disconnected"}
-                </p>
-              </TooltipContent>
-            </Tooltip>
-
             {/* Theme Toggle - hidden on mobile to save space */}
             {!isMobile && <ThemeToggle />}
 
@@ -108,12 +73,13 @@ export default function Header() {
                     aria-label="Account menu"
                     data-testid="button-user-menu"
                   >
+                    <span className="hidden sm:inline">{user.name}</span>
                     <div className="w-8 h-8 rounded-full border-2 border-primary p-0.5 flex items-center justify-center">
                         <Avatar className="h-full w-full">
-                        <AvatarImage src="" alt={user.name} />
+
                         <AvatarFallback className="bg-secondary text-primary font-bold text-[10px]" data-testid="user-avatar">
                             {user.name
-                            .split(" ")
+                            .trim().split(/\s+/).slice(0, 2)
                             .map((n) => n[0])
                             .join("")}
                         </AvatarFallback>

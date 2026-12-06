@@ -244,11 +244,16 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
+    const chartStart = new Date();
+    chartStart.setMonth(chartStart.getMonth() - 5, 1);
+    chartStart.setHours(0, 0, 0, 0);
+    const studentIds = [...new Set([userId, user?.username, user?.enrollment, user?.rollNumber].filter(Boolean))];
+
     console.time("Parallel Database Queries");
 
     // Run all major queries in parallel instead of sequentially
     const [
-      recentAttendanceRecords,
+      attendanceRecords,
       allAssignments,
       allPresentationUpdates,
       userSubmissions,
@@ -257,11 +262,12 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
     ] = await Promise.all([
       // Recent attendance (optimized with projection) - use rollNumber for matching
       AttendanceModel.find({
-        studentId: rollNumber,
-        date: { $gte: thirtyDaysAgo }
+        studentId: { $in: studentIds },
+        classSection: section,
+        date: { $gte: chartStart }
       })
         .sort({ date: -1 })
-        .limit(20) // Limit to 20 subject records
+        .select("studentId date subject status")
         .lean(),
 
       // All assignments (with projection to reduce data transfer)
@@ -297,7 +303,7 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
 
       // All user presentations for counting (with projection)
       PresentationModel.find({ userId })
-        .select("updateId status completedAt")
+        .select("updateId status scheduledDate")
         .lean(),
     ]);
 
@@ -306,6 +312,7 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
     console.time("Transform Attendance Data");
 
     // Transform daily attendance records (optimized processing) - use rollNumber for matching
+    const recentAttendanceRecords = attendanceRecords.filter((record) => record.date >= thirtyDaysAgo).slice(0, 20);
     const recentAttendance: any[] = recentAttendanceRecords.map((record: any) => ({
       _id: record._id,
       userId,
@@ -546,28 +553,25 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
 
     for (let i = 5; i >= 0; i--) {
       const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
-
-      // Count submissions in this month (from already fetched data)
-      const monthSubmissions = validSubmissions.filter((sub) => {
-        const subDate = new Date(sub.submittedAt);
-        return subDate >= monthStart && subDate <= monthEnd;
+      const nextMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
+      const monthSubmissions = validSubmissions.filter((submission) => {
+        const date = new Date(submission.submittedAt);
+        return date >= monthStart && date < nextMonth;
       });
-
-      // Count presentations completed in this month (simplified)
-      const monthPresentations = completedUserPresentations.filter(() => {
-        // Simplified logic - could be enhanced with actual completion dates
-        return Math.random() > 0.5; // Placeholder for demo
+      const monthPresentations = completedUserPresentations.filter((presentation) => {
+        const date = presentation.scheduledDate;
+        return date && date >= monthStart && date < nextMonth;
       });
-
-      // Simplified attendance calculation (could be optimized further with aggregation)
-      const attendancePercentage = 75 + Math.random() * 20; // Placeholder for demo
+      const monthMarks = attendanceRecords.filter((record) => record.date >= monthStart && record.date < nextMonth);
+      const attendancePercentage = monthMarks.length
+        ? 100 * monthMarks.filter((record) => record.status === "present").length / monthMarks.length
+        : null;
 
       monthlyProgress.push({
         month: monthStart.toLocaleDateString("en-US", { month: "short" }),
         assignments: monthSubmissions.length,
         presentations: monthPresentations.length,
-        attendance: Math.round(attendancePercentage),
+        attendance: attendancePercentage == null ? null : Math.round(attendancePercentage),
       });
     }
 
@@ -596,7 +600,7 @@ router.get("/dashboard", requireAuth, async (req: any, res: any) => {
       },
       overall: {
         score: metrics.overallScore,
-        trend: "up", // Can be calculated based on historical data
+        trend: "stable",
         streak: streak,
       },
       subjectPerformance: subjectPerformance,
@@ -983,31 +987,11 @@ router.post(
         console.log("Updating existing presentation record");
         presentationRecord.status = "completed";
 
-        // Generate realistic score (65-100% range like sample data)
-        const scorePercentage = 0.65 + Math.random() * 0.35;
-        const score = Math.round(100 * scorePercentage);
-
-        presentationRecord.score = score;
-        presentationRecord.feedback =
-          score > 85
-            ? "Outstanding presentation! Clear delivery and excellent content."
-            : score > 70
-            ? "Good presentation. Work on confidence and eye contact."
-            : "Needs improvement in content organization and delivery.";
-
         await presentationRecord.save();
-        console.log(
-          "Presentation record updated successfully with score:",
-          score
-        );
       } else {
         // Create a new presentation record and mark as completed
         console.log("Creating new presentation record");
         const { randomUUID } = await import("crypto");
-
-        // Generate realistic score (65-100% range like sample data)
-        const scorePercentage = 0.65 + Math.random() * 0.35;
-        const score = Math.round(100 * scorePercentage);
 
         presentationRecord = new PresentationModel({
           _id: randomUUID(),
@@ -1015,14 +999,6 @@ router.post(
           userId,
           scheduledDate: new Date(), // Current date as completion date
           status: "completed",
-          score,
-          feedback:
-            score > 85
-              ? "Outstanding presentation! Clear delivery and excellent content."
-              : score > 70
-              ? "Good presentation. Work on confidence and eye contact."
-              : "Needs improvement in content organization and delivery.",
-          duration: 15 + Math.floor(Math.random() * 15), // 15-30 minutes like sample data
         });
 
         await presentationRecord.save();

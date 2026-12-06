@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "./lib/auth.tsx";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { WebSocketProvider } from "@/contexts/WebSocketContext";
+import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import AdminPage from "@/pages/admin";
 import { useAuth } from "@/hooks/use-auth";
 import { Redirect } from "wouter";
@@ -26,21 +27,21 @@ function Router() {
     <Switch>
       <Route path="/login" component={Login} />
       <Route path="/admin">
-        <ProtectedRoute><AdminPage /></ProtectedRoute>
+        <ProtectedRoute><WorkspaceShell><AdminPage /></WorkspaceShell></ProtectedRoute>
       </Route>
       <Route path="/profile">
         <ProtectedRoute>
-          <Profile />
+          <WorkspaceShell><Profile /></WorkspaceShell>
         </ProtectedRoute>
       </Route>
       <Route path="/preferences">
         <ProtectedRoute>
-          <Preferences />
+          <WorkspaceShell><Preferences /></WorkspaceShell>
         </ProtectedRoute>
       </Route>
       <Route path="/">
         <ProtectedRoute>
-          <WorkspaceHome />
+          <WorkspaceShell><WorkspaceHome /></WorkspaceShell>
         </ProtectedRoute>
       </Route>
       <Route component={NotFound} />

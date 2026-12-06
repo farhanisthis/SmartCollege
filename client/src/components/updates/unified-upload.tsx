@@ -1,299 +1,108 @@
-import React, { useState, useRef, useCallback } from "react";
+import { useRef, useState } from "react";
+import { Loader2, Paperclip, Send, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import { Upload, X, FileText, Image, FileIcon, Loader2 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
-interface UnifiedUploadProps {
-  onSubmit: (data: { contextText: string; files: File[] }) => Promise<void>;
-  isLoading?: boolean;
-  disabled?: boolean;
-}
+const maxFiles = 5;
+const maxBytes = 50 * 1024 * 1024;
+const extensions = [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".bmp", ".txt"];
 
-interface UploadedFile {
-  file: File;
-  id: string;
-  preview?: string;
-}
-
-export function UnifiedUpload({
-  onSubmit,
-  isLoading = false,
-  disabled = false,
-}: UnifiedUploadProps) {
-  const [contextText, setContextText] = useState("");
-  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
-  const [isDragOver, setIsDragOver] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const maxFiles = 5;
-  const supportedFileTypes = [
-    ".pdf",
-    ".doc",
-    ".docx",
-    ".ppt",
-    ".pptx",
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".bmp",
-    ".txt",
-  ];
-
-  const validateFile = (file: File): string | null => {
-    const maxSize = 50 * 1024 * 1024; // 50MB
-    if (file.size > maxSize) {
-      return `${file.name}: File size exceeds 50MB.`;
+function validateFiles(current: File[], additions: File[]) {
+  const files = [...current];
+  const errors: string[] = [];
+  for (const file of additions) {
+    if (files.length >= maxFiles) {
+      errors.push(`You can attach up to ${maxFiles} files.`);
+      break;
     }
-    return null;
-  };
-
-  const generateFileId = (): string => {
-    return Math.random().toString(36).substr(2, 9);
-  };
-
-  const addFiles = useCallback(
-    (files: FileList | File[]) => {
-      const fileArray = Array.from(files);
-      if (uploadedFiles.length + fileArray.length > maxFiles) {
-        alert(`Too many files. Maximum ${maxFiles} files allowed.`);
-        return;
-      }
-      const validFiles: UploadedFile[] = [];
-      const errors: string[] = [];
-      fileArray.forEach((file) => {
-        const error = validateFile(file);
-        if (error) {
-          errors.push(error);
-        } else {
-          const uploadedFile: UploadedFile = {
-            file,
-            id: generateFileId(),
-          };
-          if (file.type.startsWith("image/")) {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-              setUploadedFiles((prev) =>
-                prev.map((f) =>
-                  f.id === uploadedFile.id
-                    ? { ...f, preview: e.target?.result as string }
-                    : f
-                )
-              );
-            };
-            reader.readAsDataURL(file);
-          }
-          validFiles.push(uploadedFile);
-        }
-      });
-      if (errors.length > 0) {
-        alert(`Some files were rejected:\n${errors.join("\n")}`);
-      }
-      if (validFiles.length > 0) {
-        setUploadedFiles((prev) => [...prev, ...validFiles]);
-      }
-    },
-    [uploadedFiles.length]
-  );
-
-  const removeFile = (id: string) => {
-    setUploadedFiles((prev) => prev.filter((f) => f.id !== id));
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      addFiles(files);
-    }
-  };
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files) {
-      addFiles(files);
-    }
-    e.target.value = "";
-  };
-
-  const handleSubmit = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!contextText.trim() && uploadedFiles.length === 0) {
-      alert("Please provide either context text or upload files.");
-      return;
-    }
-    try {
-      await onSubmit({
-        contextText: contextText.trim(),
-        files: uploadedFiles.map((uf) => uf.file),
-      });
-      setContextText("");
-      setUploadedFiles([]);
-    } catch (error) {
-      console.error("Upload failed:", error);
-    }
-  };
-
-  const getFileIcon = (fileName: string) => {
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    if (["jpg", "jpeg", "png", "gif", "bmp", "tiff"].includes(ext || "")) {
-      return <Image className="h-4 w-4" />;
-    } else if (["pdf", "doc", "docx", "txt"].includes(ext || "")) {
-      return <FileText className="h-4 w-4" />;
+    if (file.size > maxBytes) {
+      errors.push(`${file.name} exceeds 50 MB.`);
+    } else if (!extensions.some((extension) => file.name.toLowerCase().endsWith(extension))) {
+      errors.push(`${file.name} has an unsupported file type.`);
     } else {
-      return <FileIcon className="h-4 w-4" />;
+      files.push(file);
     }
-  };
+  }
+  return { files, errors };
+}
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes === 0) return "0 Bytes";
-    const k = 1024;
-    const sizes = ["Bytes", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-  };
+interface UnifiedUploadProps {
+  onSubmit: (data: { contextText: string; files: File[] }) => Promise<unknown>;
+  onCancel: () => void;
+  preloadedFiles?: File[];
+  isLoading: boolean;
+}
+
+export function UnifiedUpload({ onSubmit, onCancel, preloadedFiles = [], isLoading }: UnifiedUploadProps) {
+  const [contextText, setContextText] = useState("");
+  const [attachments, setAttachments] = useState(() => validateFiles([], preloadedFiles));
+  const [dragging, setDragging] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const { files, errors } = attachments;
+  const canSubmit = !isLoading && Boolean(contextText.trim() || files.length);
+
+  function addFiles(list: FileList) {
+    const additions = Array.from(list);
+    if (!isLoading) setAttachments(({ files }) => validateFiles(files, additions));
+  }
 
   return (
-    <Card className="w-full">
-      <CardContent className="p-6">
-        <form className="space-y-4" onSubmit={handleSubmit} autoComplete="off">
-          {/* Context Text Area */}
-          <div className="space-y-3">
-            <Label htmlFor="contextText" className="text-[11px] font-black uppercase tracking-widest text-muted-foreground ml-2">Context Text (Optional)</Label>
-            <Textarea
-              id="contextText"
-              placeholder="Add any context, instructions, or additional information here..."
-              value={contextText}
-              onChange={(e) => setContextText(e.target.value)}
-              disabled={disabled || isLoading}
-              className="min-h-[120px] resize-none rounded-2xl p-4 font-medium bg-[#f8f9fa] border-transparent focus:bg-white focus:border-[#f54c4c]/20 transition-all text-sm"
-            />
-            <p className="text-[11px] text-muted-foreground/60 font-medium px-2">
-              Provide context to help the AI better categorize your content.
-            </p>
-          </div>
-          {/* File Upload Area */}
-          <div className="space-y-3">
-            <Label className="text-[11px] font-black uppercase tracking-widest text-muted-foreground ml-2">Files (Optional)</Label>
-            <div
-              className={cn(
-                "border-2 border-dashed rounded-3xl p-8 text-center transition-all duration-300",
-                isDragOver
-                  ? "border-[#f54c4c] bg-[#f54c4c]/5 scale-[0.99]"
-                  : "border-muted-foreground/20 bg-[#f8f9fa] hover:bg-muted/50",
-                disabled || isLoading
-                  ? "opacity-50 cursor-not-allowed"
-                  : "cursor-pointer"
-              )}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              onClick={() =>
-                !disabled && !isLoading && fileInputRef.current?.click()
-              }
-            >
-              <div className="bg-white w-12 h-12 rounded-2xl shadow-sm flex items-center justify-center mx-auto mb-3">
-                <Upload className="h-6 w-6 text-[#f54c4c]" />
-              </div>
-              <p className="text-sm font-black text-foreground">
-                Drop files here or click to browse
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-1 font-medium">
-                PDF, DOCX, PPT, Images • Max 50MB
-              </p>
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={supportedFileTypes.join(",")}
-              onChange={handleFileSelect}
-              className="hidden"
-              disabled={disabled || isLoading}
-            />
-          </div>
-          {/* Uploaded Files List */}
-          {uploadedFiles.length > 0 && (
-            <div className="space-y-2">
-              <Label>
-                Uploaded Files ({uploadedFiles.length}/{maxFiles})
-              </Label>
-              <div className="space-y-2 max-h-32 overflow-y-auto">
-                {uploadedFiles.map((uploadedFile) => (
-                  <div
-                    key={uploadedFile.id}
-                    className="flex items-center justify-between p-2 bg-muted rounded-md"
-                  >
-                    <div className="flex items-center space-x-2 flex-1 min-w-0">
-                      {uploadedFile.preview ? (
-                        <img
-                          src={uploadedFile.preview}
-                          alt={uploadedFile.file.name}
-                          className="h-8 w-8 object-cover rounded"
-                        />
-                      ) : (
-                        getFileIcon(uploadedFile.file.name)
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">
-                          {uploadedFile.file.name}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatFileSize(uploadedFile.file.size)}
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeFile(uploadedFile.id);
-                      }}
-                      disabled={disabled || isLoading}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {/* Submit Button */}
-          <Button
-            type="submit"
-            disabled={
-              disabled ||
-              isLoading ||
-              (!contextText.trim() && uploadedFiles.length === 0)
-            }
-            className="w-full bg-[#f54c4c] hover:bg-[#d43f3f] text-white font-black h-14 rounded-2xl shadow-lg transition-all active:scale-95"
-          >
-            {isLoading ? (
-                <div className="flex items-center gap-2">
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                    <span>Processing with AI...</span>
-                </div>
-            ) : "Create Update"}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (canSubmit) void onSubmit({ contextText: contextText.trim(), files }).catch(() => {});
+    }}>
+      <div className="space-y-4 px-5 py-4 sm:px-6">
+        <div className="space-y-2">
+          <Label htmlFor="contextText">Message</Label>
+          <Textarea id="contextText" rows={3} className="min-h-24 rounded-lg bg-background"
+            placeholder="What should your class know?" value={contextText} disabled={isLoading}
+            onChange={(event) => setContextText(event.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <input ref={input} type="file" multiple accept={extensions.join(",")} className="hidden"
+            disabled={isLoading} onChange={(event) => {
+              if (event.target.files) addFiles(event.target.files);
+              event.target.value = "";
+            }} />
+          <button type="button" disabled={isLoading} onClick={() => input.current?.click()}
+            className={cn("flex w-full items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50",
+              dragging ? "border-primary bg-primary/10" : "bg-muted/40 hover:border-primary/60 hover:bg-muted")}
+            onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); if (!isLoading) setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => { event.preventDefault(); event.stopPropagation(); setDragging(false); addFiles(event.dataTransfer.files); }}>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary"><Paperclip size={17} aria-hidden="true" /></span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Attach files</span>
+              <span className="block text-xs text-muted-foreground">Browse or drop up to {maxFiles} files · 50 MB each</span>
+            </span>
+          </button>
+          {errors.length > 0 && <ul role="alert" className="space-y-1 break-words text-xs text-destructive">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
+          {files.length > 0 && <ul aria-label="Attachments" className="max-h-28 divide-y overflow-auto rounded-md border px-2">
+            {files.map((file, index) => (
+              <li key={index} className="flex min-w-0 items-center gap-2 py-1 pl-1 text-sm">
+                <span title={file.name} className="flex-1 truncate">{file.name}</span>
+                <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
+                  aria-label={`Remove ${file.name}`} disabled={isLoading}
+                  onClick={() => setAttachments({ files: files.filter((_, position) => position !== index), errors: [] })}>
+                  <X size={15} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/30 px-5 py-3 sm:px-6">
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          {isLoading ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" /> Preparing your update…</>
+            : <><Sparkles size={14} className="text-primary" aria-hidden="true" /> AI-assisted formatting</>}
+        </p>
+        <div className="ml-auto flex items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" disabled={isLoading} onClick={onCancel}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={!canSubmit}><Send size={15} className="mr-1.5" aria-hidden="true" /> Create Update</Button>
+        </div>
+      </div>
+    </form>
   );
 }

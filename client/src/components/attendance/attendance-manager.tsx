@@ -741,7 +741,7 @@ export default function AttendanceManager() {
             <Button
               onClick={handleSaveAttendance}
               disabled={isSaving || isLoading || subjectsForDay.length === 0}
-              className="flex-1 h-10 bg-[#ea580c] hover:bg-[#c2410c] text-white rounded-lg shadow-sm shadow-orange-200 font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
+              className="flex-1 h-10 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg shadow-sm font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
             >
               <Save className="h-4 w-4" />
               {isSaving ? "Saving..." : "Save attendance"}

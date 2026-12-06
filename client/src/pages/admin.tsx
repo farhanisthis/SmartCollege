@@ -1,8 +1,8 @@
 import { cloneElement, useId, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
-import { Redirect } from "wouter";
+import { Redirect, useSearch, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, GraduationCap, LayoutGrid, Users } from "lucide-react";
-import Header from "@/components/layout/header";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -60,6 +60,10 @@ export default function AdminPage() {
 }
 
 function AdminWorkspace() {
+  const [, navigate] = useLocation();
+  const search = new URLSearchParams(useSearch());
+  const requestedView = search.get("view");
+  const view = requestedView && ["people", "sections", "subjects", "timetable"].includes(requestedView) ? requestedView : "overview";
   const cache = useQueryClient();
   const query = useQuery({ queryKey: ["admin", "records"], queryFn: () => adminRequest<Records>() });
   const [editingSection, setEditingSection] = useState<Section>();
@@ -101,24 +105,49 @@ function AdminWorkspace() {
   const saveButton = (label: string) => <Button type="submit" disabled={save.isPending} className="justify-self-start">{save.isPending ? "Saving…" : label}</Button>;
   return (
     <>
-      <Header />
+
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
-        <section className="rounded-[2rem] bg-[#153d32] p-6 text-white sm:p-9">
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-5xl">Academic administration</h1>
-          <p className="mt-3 text-emerald-50">Manage class sections, accounts, teaching assignments, and the weekly timetable.</p>
+        <section className="py-3">
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Academic administration</h1>
+          <p className="mt-3 text-muted-foreground">Manage class sections, accounts, teaching assignments, and the weekly timetable.</p>
         </section>
         {query.isPending && <p role="status">Loading academic records…</p>}
         {query.isError && <div role="alert" className="rounded-xl border bg-card p-4">{query.error.message} <Button variant="outline" onClick={() => query.refetch()}>Try again</Button></div>}
         {message && <p role="status" className="rounded-xl border bg-card p-3">{message}</p>}
         {save.isError && <p role="alert" className="rounded-xl border border-destructive bg-card p-3 text-destructive">{save.error.message}</p>}
         {query.data && (
-          <Tabs defaultValue="sections" onValueChange={() => { save.reset(); setMessage(""); }}>
+          <Tabs value={view} onValueChange={(value) => { save.reset(); setMessage(""); navigate(value === "overview" ? "/admin" : "/admin?view=" + value); }}>
             <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-1">
+              <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="sections"><LayoutGrid className="mr-2 h-4 w-4" /> Sections</TabsTrigger>
               <TabsTrigger value="people"><Users className="mr-2 h-4 w-4" /> People</TabsTrigger>
               <TabsTrigger value="subjects"><GraduationCap className="mr-2 h-4 w-4" /> Subjects</TabsTrigger>
               <TabsTrigger value="timetable"><CalendarDays className="mr-2 h-4 w-4" /> Timetable</TabsTrigger>
             </TabsList>
+            <TabsContent value="overview" className="space-y-5">
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                {[
+                  { label: "People", value: "people", count: users.length, icon: Users },
+                  { label: "Sections", value: "sections", count: sections.length, icon: LayoutGrid },
+                  { label: "Subjects", value: "subjects", count: subjects.length, icon: GraduationCap },
+                  { label: "Timetable", value: "timetable", count: slots.length, icon: CalendarDays },
+                ].map(({ label, value, count, icon: Icon }) => (
+                  <button key={value} type="button" className="academic-metric text-left" onClick={() => navigate("/admin?view=" + value)}>
+                    <Icon className="mb-3 h-5 w-5 text-primary" />
+                    <span className="block text-sm">{label}</span><strong className="text-3xl">{count}</strong>
+                  </button>
+                ))}
+              </div>
+              <Panel title="Today’s schedule">
+                {(() => {
+                  const day = new Intl.DateTimeFormat("en", { weekday: "long" }).format(new Date());
+                  const today = slots.filter((slot) => slot.day === day).sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+                  return today.length ? <ul>{today.map((slot) =>
+                    <Row key={slot._id} title={subjectName(slot)} detail={[slot.timeSlot, slot.section, slot.room].filter(Boolean).join(" · ")} actions={null} />
+                  )}</ul> : <p className="text-muted-foreground">No classes scheduled today.</p>;
+                })()}
+              </Panel>
+            </TabsContent>
             <TabsContent value="sections" className={layout}>
               <Panel title={editingSection ? "Edit section" : "Add a section"}>
                 <form key={editingSection?.code || formVersion} className={form} onSubmit={(event) => submit(event, ({ code, name }) => ({ path: `/sections/${encodeURIComponent(editingSection?.code || code)}`, method: "PUT", data: { name } }))}>

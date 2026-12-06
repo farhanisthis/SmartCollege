@@ -25,17 +25,16 @@ import {
   File,
   Trash2,
   X,
-  Sparkles,
-  RefreshCw,
   Loader2,
 } from "lucide-react";
 import { UpdateWithAuthor } from "@shared/schema";
 import { cn } from "@/lib/utils";
-import { formatDistanceToNow, format, isValid } from "date-fns";
+import { format, isValid } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 
 interface UpdateCardProps {
+  compact?: boolean;
   update: UpdateWithAuthor;
   onRefresh: () => void;
 }
@@ -153,7 +152,7 @@ const formatDeadlineTag = (
   }
 };
 
-export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
+export default function UpdateCard({ update, onRefresh, compact = false }: UpdateCardProps) {
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [previewFile, setPreviewFile] = useState<{
@@ -162,10 +161,6 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
     isBlob?: boolean;
   } | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
-  const [enhancedDescription, setEnhancedDescription] = useState<string | null>(
-    null
-  );
-  const [isEnhancing, setIsEnhancing] = useState(false);
   const [hasTrackedView, setHasTrackedView] = useState(
     update.hasViewed || false
   );
@@ -295,41 +290,6 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
     }
   };
 
-  const handleEnhanceDescription = async () => {
-    setIsEnhancing(true);
-    try {
-      const response = await fetch(getApiUrl(`/api/updates/${update.id}/enhance`), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to enhance description");
-      }
-
-      const result = await response.json();
-      setEnhancedDescription(result.enhancedDescription);
-
-      toast({
-        title: "Description enhanced",
-        description:
-          "The description has been improved with better formatting and details.",
-      });
-    } catch (error) {
-      console.error("Error enhancing description:", error);
-      toast({
-        title: "Enhancement failed",
-        description: "Could not enhance the description. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsEnhancing(false);
-    }
-  };
-
   const handleDelete = async () => {
     if (
       !window.confirm(
@@ -392,7 +352,11 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
       const blob = await response.blob();
       const previewUrl = window.URL.createObjectURL(blob);
       console.log("Created blob URL for preview:", previewUrl);
-      setPreviewFile({ file, url: previewUrl, isBlob: true });
+      setPreviewFile({
+        file: { ...file, mimeType: blob.type.split(";")[0] || file.mimeType },
+        url: previewUrl,
+        isBlob: true,
+      });
     } catch (error) {
       console.error("Preview error:", error);
       toast({
@@ -494,12 +458,12 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
       );
     }
 
-    if (mimeType === "text/plain") {
+    if (mimeType === "text/plain" || mimeType === "text/csv") {
       return (
         <div className="h-full">
           <div className="mb-4 text-center">
             <p className="text-sm text-muted-foreground mb-2">
-              {file.originalName} • Text Document
+              {file.originalName} • Text preview
             </p>
             <Button
               variant="outline"
@@ -572,72 +536,40 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
     <>
       <Card
         id={`update-card-${update.id}`}
-        className="p-3 mb-2 hover:shadow-lg transition-all border border-border/50 shadow-sm rounded-2xl group cursor-pointer"
+        className={cn("group flex min-w-0 cursor-pointer flex-col transition-colors hover:border-primary/40",
+          compact ? "rounded-none border-0 px-1 py-3" : "rounded-xl p-4 shadow-sm sm:p-5")}
         data-testid={`update-card-${update.id}`}
         onClick={handleCardClick}
       >
-        <div className="flex items-center gap-4">
-          {/* Left Icon Box */}
-          <div className={`w-10 h-10 ${config.color} rounded-xl flex items-center justify-center flex-shrink-0`}>
-            <Icon className="h-4 w-4" style={{ color: config.iconColor }} />
-          </div>
-
-          {/* Content Middle */}
-          <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5 mb-0.5">
-                <Badge variant={config.badgeVariant} className="text-[9px] px-1.5 py-0 h-4">
-                  {config.label}
-                </Badge>
-                {deadlineInfo && (
-                  <Badge variant="outline" className={cn("text-[9px] px-1.5 py-0 h-4 border-none", deadlineInfo.colorClass)}>
-                    {deadlineInfo.text}
-                  </Badge>
-                )}
-                <span className="text-[9px] text-muted-foreground font-bold ml-auto">
-                  {update.createdAt ? format(new Date(update.createdAt), "MMM d") : ""}
-                </span>
-              </div>
-            <h3 className="text-[13px] font-black text-foreground truncate leading-snug">
-              <button type="button" className="max-w-full truncate text-left hover:underline" onClick={() => setShowDetailsModal(true)}>
-                {update.title}
-              </button>
-            </h3>
-            {update.content && (
-              <p className="text-[11px] text-muted-foreground font-medium mt-0.5 line-clamp-2 whitespace-pre-line leading-relaxed">
-                  {update.description || update.content}
-              </p>
-            )}
-          </div>
-
-          {/* Right Attachment / Actions */}
-          <div className="flex items-center gap-1">
-              {update.files.length > 0 && (
-                  <div className="p-2">
-                      <Download className="h-5 w-5 text-muted-foreground/40" />
-                  </div>
-              )}
-              
-              {/* Action buttons - always visible for better UX */}
-              <div className="flex items-center">
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label="Share update" onClick={handleShare}>
-                      <Share className="h-3.5 w-3.5" />
-                  </Button>
-                  {canDelete && <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Delete update"
-                    className="h-8 w-8 text-destructive hover:text-destructive"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete();
-                    }}
-                    disabled={isDeleting}
-                  >
-                      {isDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  </Button>}
-              </div>
-          </div>
+        <div className="flex items-center gap-2.5">
+          <span className={cn("grid shrink-0 place-items-center rounded-lg", compact ? "h-8 w-8" : "h-10 w-10", config.color)}>
+            <Icon className="h-4 w-4" style={{ color: config.iconColor }} aria-hidden="true" />
+          </span>
+          <span className="text-sm font-medium text-muted-foreground">{config.label}</span>
+          {update.createdAt && <time className="ml-auto shrink-0 text-xs text-muted-foreground">{format(new Date(update.createdAt), "MMM d, yyyy")}</time>}
         </div>
+        <h3 className={cn("mt-2 font-semibold leading-snug", compact ? "text-sm" : "text-lg")}>
+          <button type="button" className="max-w-full break-words text-left hover:underline" onClick={() => setShowDetailsModal(true)}>{update.title}</button>
+        </h3>
+        {(update.description || update.content) && (
+          <p className={cn("mt-1 break-words text-sm leading-relaxed text-muted-foreground", compact ? "line-clamp-1" : "line-clamp-2")}>
+            {update.description || update.content}
+          </p>
+        )}
+        {!compact && <div className="mt-auto pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t pt-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {deadlineInfo && <Badge variant="outline" className={cn("border-transparent", deadlineInfo.colorClass)}>{deadlineInfo.text}</Badge>}
+              {!!update.files.length && <span className="text-xs text-muted-foreground">{update.files.length} {update.files.length === 1 ? "attachment" : "attachments"}</span>}
+            </div>
+            <div className="ml-auto flex items-center gap-1">
+              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label="Share update" onClick={handleShare}><Share className="h-4 w-4" /></Button>
+              {canDelete && <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label="Delete update" disabled={isDeleting} onClick={(event) => { event.stopPropagation(); void handleDelete(); }}>
+                {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              </Button>}
+            </div>
+          </div>
+        </div>}
       </Card>
       {/* File Preview Modal */}
       <Dialog open={!!previewFile} onOpenChange={() => closePreview()}>
@@ -658,186 +590,21 @@ export default function UpdateCard({ update, onRefresh }: UpdateCardProps) {
 
       {/* Update Details Modal */}
       <Dialog open={showDetailsModal} onOpenChange={setShowDetailsModal}>
-        <DialogContent className="max-w-4xl w-[90vw] max-h-[85vh] overflow-hidden">
-          <DialogHeader className="pb-4 border-b">
-            <DialogTitle className="flex items-center space-x-3">
-              <div
-                className={`w-8 h-8 ${config.color} rounded-lg flex items-center justify-center`}
-              >
-                <Icon className="h-4 w-4" />
-              </div>
-              <span>Update Details</span>
-            </DialogTitle>
-            <DialogDescription className="sr-only">
-              Complete details for this update
+        <DialogContent className="block max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-xl border bg-card p-0">
+          <DialogHeader className="space-y-3 border-b bg-muted/30 px-5 py-5 pr-12 text-left sm:px-7 sm:pr-12">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={cn("grid h-8 w-8 place-items-center rounded-lg", config.color)}><Icon className="h-4 w-4" aria-hidden="true" /></span>
+              <span className="text-sm font-medium text-muted-foreground">{config.label}</span>
+              {deadlineInfo && <Badge variant="outline" className={cn("border-transparent", deadlineInfo.colorClass)}>{deadlineInfo.text}</Badge>}
+            </div>
+            <DialogTitle className="break-words text-2xl leading-tight">{update.title}</DialogTitle>
+            <DialogDescription className="text-sm">
+              {update.author.name}{update.createdAt && ` · ${format(new Date(update.createdAt), "MMM d, yyyy")}`}
             </DialogDescription>
           </DialogHeader>
-          <div className="p-6 overflow-auto max-h-[calc(85vh-120px)]">
-            {/* Update metadata */}
-            <div className="space-y-6">
-              {/* Header with badges */}
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary" className={config.color}>
-                  {config.label}
-                </Badge>
-
-                {/* Deadline badge */}
-                {deadlineInfo && (
-                  <Badge variant="outline" className={deadlineInfo.colorClass}>
-                    📅 {deadlineInfo.text}
-                  </Badge>
-                )}
-
-                {/* Due Soon badge */}
-                {deadlineInfo &&
-                  (() => {
-                    const deadlineValue = update.deadlineDate || update.dueDate;
-                    if (!deadlineValue) return null;
-                    const deadline = new Date(deadlineValue);
-                    const today = new Date();
-                    today.setHours(0, 0, 0, 0);
-                    const deadlineDate = new Date(deadline);
-                    deadlineDate.setHours(0, 0, 0, 0);
-                    const timeDiff = deadlineDate.getTime() - today.getTime();
-                    const daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24));
-
-                    return daysDiff <= 2 && daysDiff >= 0 ? (
-                      <Badge variant="destructive">⚠️ Due Soon</Badge>
-                    ) : null;
-                  })()}
-              </div>
-
-              {/* Author and date info */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Avatar className="h-10 w-10">
-                    <AvatarFallback>
-                      {update.author.name
-                        .split(" ")
-                        .map((n: string) => n[0])
-                        .join("")
-                        .toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div>
-                    <p className="font-medium">{update.author.name}</p>
-                    <p className="text-sm text-muted-foreground">
-                      Posted{" "}
-                      {formatDistanceToNow(new Date(update.createdAt!), {
-                        addSuffix: true,
-                      })}
-                    </p>
-                  </div>
-                </div>
-                <div className="text-sm text-muted-foreground border border-gray-300 rounded-md px-2 py-1">
-                  <span className="text-xs text-gray-500">posted on </span>
-                  {format(new Date(update.createdAt!), "MMM dd, yyyy")}
-                </div>
-              </div>
-
-              {/* Content */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-semibold text-lg">Description</h3>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleEnhanceDescription}
-                    disabled={isEnhancing}
-                    className="text-xs"
-                  >
-                    {isEnhancing ? (
-                      <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3 w-3 mr-1" />
-                    )}
-                    {isEnhancing ? "Enhancing..." : "Enhance"}
-                  </Button>
-                </div>
-                <div className="bg-muted/30 rounded-lg p-6 border border-muted">
-                  <div className="prose prose-sm max-w-none">
-                    <div className="leading-relaxed text-foreground text-base space-y-2">
-                      {/* Use enhanced description if available, then regular description, then fall back to content */}
-                      {(
-                        enhancedDescription ||
-                        update.description ||
-                        update.content
-                      )
-                        .split("\n")
-                        .map((line, index) => {
-                          const trimmedLine = line.trim();
-
-                          // Empty line
-                          if (!trimmedLine) {
-                            return <div key={index} className="h-2" />;
-                          }
-
-                          // Bullet points
-                          if (
-                            trimmedLine.startsWith("•") ||
-                            trimmedLine.startsWith("-") ||
-                            trimmedLine.startsWith("*")
-                          ) {
-                            return (
-                              <div
-                                key={index}
-                                className="flex items-start space-x-3 my-2"
-                              >
-                                <span className="text-primary mt-1 flex-shrink-0 font-semibold">
-                                  •
-                                </span>
-                                <span className="flex-1">
-                                  {trimmedLine.substring(1).trim()}
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          // Numbered lists
-                          if (/^\d+\./.test(trimmedLine)) {
-                            const match = trimmedLine.match(/^(\d+)\.\s*(.*)$/);
-                            if (match) {
-                              return (
-                                <div
-                                  key={index}
-                                  className="flex items-start space-x-3 my-2"
-                                >
-                                  <span className="text-primary mt-1 flex-shrink-0 font-semibold">
-                                    {match[1]}.
-                                  </span>
-                                  <span className="flex-1">{match[2]}</span>
-                                </div>
-                              );
-                            }
-                          }
-
-                          // Headers (lines that end with : or are in ALL CAPS)
-                          if (
-                            trimmedLine.endsWith(":") ||
-                            (trimmedLine === trimmedLine.toUpperCase() &&
-                              trimmedLine.length > 3)
-                          ) {
-                            return (
-                              <h4
-                                key={index}
-                                className="font-semibold text-lg mt-4 mb-2 text-foreground"
-                              >
-                                {trimmedLine}
-                              </h4>
-                            );
-                          }
-
-                          // Regular paragraph
-                          return (
-                            <p key={index} className="my-2 leading-relaxed">
-                              {trimmedLine}
-                            </p>
-                          );
-                        })}
-                    </div>
-                  </div>
-                </div>
-              </div>
+          <div className="px-5 py-5 sm:px-7">
+            <div className="space-y-5">
+              <p className="whitespace-pre-wrap break-words leading-relaxed">{update.description || update.content}</p>
 
               {/* Files section */}
               {update.files && update.files.length > 0 && (

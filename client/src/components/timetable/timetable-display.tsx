@@ -7,8 +7,8 @@ import { useAuth } from "@/hooks/use-auth";
 
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const times = [
-  "10:30 AM – 11:30 AM", "11:30 AM – 12:30 PM", "12:30 PM – 1:30 PM",
-  "1:30 PM – 2:30 PM", "2:30 PM – 3:30 PM", "3:30 PM – 4:30 PM", "4:30 PM – 5:30 PM",
+  "10:30 AM â€“ 11:30 AM", "11:30 AM â€“ 12:30 PM", "12:30 PM â€“ 1:30 PM",
+  "1:30 PM â€“ 2:30 PM", "2:30 PM â€“ 3:30 PM", "3:30 PM â€“ 4:30 PM", "4:30 PM â€“ 5:30 PM",
 ];
 
 // TTDM schedule data from https://ttdm.netlify.app/, ordered by time and weekday.
@@ -33,11 +33,7 @@ const schedules = {
   ],
 };
 
-function ReferenceTimetable() {
-  const { user } = useAuth();
-  const [section, setSection] = useState<keyof typeof schedules>(() =>
-    /\bE2\b/i.test(user?.class || "") ? "E2" : "E1",
-  );
+function ReferenceTimetable({ section }: { section: keyof typeof schedules }) {
   const rows = schedules[section];
 
   return (
@@ -46,14 +42,7 @@ function ReferenceTimetable() {
         <h2 className="flex items-center gap-2 text-2xl font-semibold">
           <CalendarDays aria-hidden="true" className="h-5 w-5 text-primary" /> TTDM reference timetable
         </h2>
-        <div role="group" aria-label="Class section" className="flex gap-1">
-          {(["E1", "E2"] as const).map((option) => (
-            <Button key={option} type="button" aria-pressed={section === option}
-              variant={section === option ? "default" : "outline"} onClick={() => setSection(option)}>
-              {option}
-            </Button>
-          ))}
-        </div>
+        <span className="rounded-md bg-secondary px-3 py-1 text-sm font-medium">{section}</span>
       </div>
 
       <div className="hidden rounded-xl border bg-card lg:block">
@@ -70,7 +59,7 @@ function ReferenceTimetable() {
                 <th scope="row" className="p-3 text-left text-xs font-medium text-muted-foreground">{times[index]}</th>
                 {row.map((entry, dayIndex) => (
                   <td key={days[dayIndex]} className="break-words p-3 align-top">
-                    {entry ? entry.split("|").map((label) => <span key={label} className="block">{label}</span>) : <span className="text-muted-foreground">—</span>}
+                    {entry ? entry.split("|").map((label) => <span key={label} className="block">{label}</span>) : <span className="text-muted-foreground">â€”</span>}
                   </td>
                 ))}
               </tr>
@@ -111,6 +100,12 @@ type AcademicSlot = {
 
 export default function TimetableDisplay() {
   const { user } = useAuth();
+  const match = user?.role === "student" || user?.role === "cr"
+    ? user.class?.match(/\b(E1|E2)\b/i)?.[1].toUpperCase()
+    : undefined;
+  const referenceSection = match === "E1" || match === "E2" ? match : undefined;
+  const [selectedDay, setSelectedDay] = useState(() => new Intl.DateTimeFormat("en", { weekday: "long" }).format(new Date()));
+  const [mode, setMode] = useState<"week" | "day">("week");
   const timetable = useQuery<{ data: AcademicSlot[]; sectionName?: string }>({
     queryKey: ["/api/timetable", user?.id, user?.class, user?.role],
     queryFn: async () => {
@@ -118,9 +113,11 @@ export default function TimetableDisplay() {
       if (!response.ok) throw new Error("Could not load the academic timetable.");
       return response.json();
     },
-    enabled: !!user,
+    enabled: !!user && !referenceSection,
     staleTime: 0,
   });
+
+  if (referenceSection) return <ReferenceTimetable section={referenceSection} />;
 
   return (
     <section aria-label="Academic timetable" className="min-w-0 space-y-4">
@@ -128,14 +125,21 @@ export default function TimetableDisplay() {
         <CalendarDays aria-hidden="true" className="h-5 w-5 text-primary" />
         {user?.role === "teacher" ? "Teaching timetable" : "Academic timetable"}
       </h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button aria-pressed={mode === "week"} variant={mode === "week" ? "default" : "outline"} onClick={() => setMode("week")}>Week</Button>
+        <Button aria-pressed={mode === "day"} variant={mode === "day" ? "default" : "outline"} onClick={() => setMode("day")}>Day</Button>
+        {mode === "day" && <select aria-label="Day of week" className="rounded-md border bg-card p-2 text-sm" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)}>
+          {[...days, "Sunday"].map((day) => <option key={day}>{day}</option>)}
+        </select>}
+      </div>
       {timetable.data?.sectionName && <p className="text-muted-foreground">{timetable.data.sectionName}</p>}
-      {timetable.isPending && <p role="status">Loading timetable�</p>}
+      {timetable.isPending && <p role="status">Loading timetable…</p>}
       {timetable.isError && <div role="alert">
         Could not load the academic timetable. <Button variant="outline" onClick={() => timetable.refetch()}>Retry</Button>
       </div>}
-      {timetable.data?.data.length === 0 && <p>No classes scheduled.</p>}
+      {timetable.data && !timetable.data.data.some((slot) => mode === "week" || slot.day === selectedDay) && <p>No classes scheduled.</p>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {days.map((day) => {
+        {(mode === "week" ? days : [selectedDay]).map((day) => {
           const slots = timetable.data?.data.filter((slot) => slot.day === day);
           if (!slots?.length) return null;
           return (
@@ -144,9 +148,9 @@ export default function TimetableDisplay() {
               <ul className="mt-2 divide-y">
                 {slots.map((slot) => (
                   <li key={slot._id} className="break-words py-2 text-sm">
-                    <p className="font-medium">{slot.subjectCode} � {slot.subject.name}</p>
+                    <p className="font-medium">{slot.subjectCode} · {slot.subject.name}</p>
                     <p className="text-muted-foreground">
-                      {[slot.timeSlot, slot.room, user?.role === "teacher" ? slot.section : slot.teacherName].filter(Boolean).join(" � ")}
+                      {[slot.timeSlot, slot.room, user?.role === "teacher" ? slot.section : slot.teacherName].filter(Boolean).join(" · ")}
                     </p>
                   </li>
                 ))}
@@ -155,13 +159,6 @@ export default function TimetableDisplay() {
           );
         })}
       </div>
-      {user?.role !== "teacher" && (
-        <details className="rounded-xl border p-4">
-          <summary className="cursor-pointer font-medium">TTDM reference snapshot</summary>
-          <p className="my-3 text-sm text-muted-foreground">Archived E1 and E2 schedule from TTDM. Attendance uses the academic timetable above.</p>
-          <ReferenceTimetable />
-        </details>
-      )}
     </section>
   );
 }

@@ -1,9 +1,12 @@
+import { SubjectCatalog } from "@/components/layout/subject-catalog";
+import { AcademicOverview } from "@/components/layout/academic-overview";
+import StudentAttendanceTracker from "@/components/attendance/student-attendance-tracker";
 import TimetableDisplay from "@/components/timetable/timetable-display";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearch } from "wouter";
+import { useSearch } from "wouter";
 import { BarChart3, BookOpen, ClipboardList, Loader2, Megaphone, Plus, Search, StickyNote } from "lucide-react";
-import Header from "@/components/layout/header";
+
 import UpdateCard from "@/components/updates/update-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,9 +34,12 @@ export default function Dashboard() {
   const search = useSearch();
   const view = new URLSearchParams(search).get("view");
   const isTeacher = user?.role === "teacher";
-  const showTimetable = view === "timetable" || (isTeacher && view !== "updates");
-  const showPerformance = !isTeacher && view === "performance";
-  const showUpdates = !showTimetable && !showPerformance;
+  const showTimetable = view === "timetable";
+  const showAttendance = !isTeacher && view === "attendance";
+  const showPerformance = !isTeacher && (view === "performance" || (showAttendance && user?.role === "cr"));
+  const showSubjects = user?.role === "student" && view === "subjects";
+  const showOverview = !(showTimetable || showAttendance || showPerformance || showSubjects || view === "updates");
+  const showUpdates = view === "updates";
   const [category, setCategory] = useState("all");
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -62,19 +68,19 @@ export default function Dashboard() {
 
   const { data: stats } = useQuery<DashboardStats>({
     queryKey: ["/api/stats/dashboard"],
-    enabled: showUpdates,
+    enabled: showUpdates || showOverview,
   });
 
   const feed = useInfiniteQuery<UpdateWithAuthor[]>({
-    queryKey: ["/api/updates", category, searchQuery],
-    enabled: showUpdates,
+    queryKey: ["/api/updates", showOverview ? "all" : category, showOverview ? "" : searchQuery],
+    enabled: showUpdates || showOverview,
     queryFn: async ({ pageParam, signal }) => {
       const params = new URLSearchParams({
         limit: String(PAGE_SIZE),
         offset: String(pageParam),
       });
-      if (category !== "all") params.set("category", category);
-      if (searchQuery) params.set("search", searchQuery);
+      if (!showOverview && category !== "all") params.set("category", category);
+      if (!showOverview && searchQuery) params.set("search", searchQuery);
       const response = await fetch(getApiUrl(`/api/updates?${params}`), {
         credentials: "include",
         signal,
@@ -98,9 +104,9 @@ export default function Dashboard() {
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-background">
-        <Header />
+
         <main className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">
-          <section className="relative isolate overflow-hidden rounded-[2rem] bg-[#153d32] px-6 py-8 text-white sm:px-10 sm:py-12">
+          {showUpdates && <section className="relative isolate mb-7 overflow-hidden rounded-[2rem] bg-[#153d32] px-6 py-8 text-white sm:px-10 sm:py-12">
             <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-36 -z-10 h-96 w-96 rounded-full border-[48px] border-white/5" />
             <div className="flex flex-wrap items-end justify-between gap-6">
               <div>
@@ -116,21 +122,9 @@ export default function Dashboard() {
                 </Button>
               )}
             </div>
-          </section>
+          </section>}
 
-          <nav aria-label="Workspace" className="my-6 flex flex-wrap gap-2 border-b pb-3">
-            <Button asChild variant={showUpdates ? "secondary" : "ghost"} className="rounded-xl">
-              <Link href="/?view=updates" aria-current={showUpdates ? "page" : undefined}>Class updates</Link>
-            </Button>
-            {!isTeacher && <Button asChild variant={showPerformance ? "secondary" : "ghost"} className="rounded-xl">
-              <Link href="/?view=performance" aria-current={showPerformance ? "page" : undefined}>Performance</Link>
-            </Button>}
-            <Button asChild variant={showTimetable ? "secondary" : "ghost"} className="rounded-xl">
-              <Link href="/?view=timetable" aria-current={showTimetable ? "page" : undefined}>Timetable</Link>
-            </Button>
-          </nav>
-
-          {showTimetable ? <TimetableDisplay /> : showPerformance ? (
+          {showOverview ? <AcademicOverview updates={updates.slice(0, 3)} updateCount={stats?.totalUpdates} feedError={feed.isError} onRefresh={() => { void feed.refetch(); }} /> : showSubjects ? <SubjectCatalog /> : showTimetable ? <TimetableDisplay /> : showAttendance && !isCR ? <StudentAttendanceTracker /> : showPerformance ? (
             <Suspense fallback={<p role="status">Loading performance…</p>}>
               <PerformanceDashboard />
             </Suspense>
@@ -149,7 +143,7 @@ export default function Dashboard() {
             >
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h2 id="updates-heading" className="text-2xl font-semibold tracking-tight">Class updates</h2>
+                  <h2 id="updates-heading" className="text-3xl font-semibold tracking-tight">Class updates</h2>
                   <p className="mt-1 text-sm text-muted-foreground">{stats && `${stats.totalUpdates} total · ${stats.thisWeek} this week · `}{connected ? "Live updates on" : "Live updates unavailable"}</p>
                 </div>
                 <div className="relative w-full sm:w-72">
@@ -180,7 +174,7 @@ export default function Dashboard() {
                   )}
                 </div>
               )}
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" data-testid="updates-grid">
+              <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3" data-testid="updates-grid">
                 {updates.map((update) => <UpdateCard key={update.id} update={update} onRefresh={feed.refetch} />)}
               </div>
               {feed.hasNextPage && !feed.isFetchNextPageError && (

@@ -734,16 +734,6 @@ export default function Profile() {
                       Change Password
                     </Button>
                   </div>
-                  <Separator />
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <h4 className="font-medium">Two-Factor Authentication</h4>
-                      <p className="text-sm text-muted-foreground">
-                        Add an extra layer of security to your account
-                      </p>
-                    </div>
-                    <Button variant="outline">Enable 2FA</Button>
-                  </div>
                 </CardContent>
               </Card>
             </div>

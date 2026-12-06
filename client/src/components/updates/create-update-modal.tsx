@@ -1,4 +1,3 @@
-import { useState, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { queryClient, getApiUrl } from "@/lib/queryClient";
 import {
@@ -6,10 +5,9 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
+  DialogDescription,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Sparkles } from "lucide-react";
+import { Megaphone, Sparkles } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { UnifiedUpload } from "./unified-upload";
 
@@ -26,17 +24,7 @@ export default function CreateUpdateModal({
   onSuccess,
   preloadedFiles = [],
 }: CreateUpdateModalProps) {
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [initialFiles, setInitialFiles] = useState<File[]>([]);
-
   const { toast } = useToast();
-
-  // Handle preloaded files from drag and drop
-  useEffect(() => {
-    if (preloadedFiles.length > 0) {
-      setInitialFiles(preloadedFiles);
-    }
-  }, [preloadedFiles]);
 
   // Create update mutation using the new unified endpoint
   const createMutation = useMutation({
@@ -104,88 +92,46 @@ export default function CreateUpdateModal({
     },
   });
 
-  const handleUpload = async (data: { contextText: string; files: File[] }) => {
-    setIsProcessing(true);
-    try {
-      await createMutation.mutateAsync(data);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
   const handleClose = () => {
-    if (!isProcessing && !createMutation.isPending) {
-      setInitialFiles([]);
-      onClose();
-    }
+    if (!createMutation.isPending) onClose();
   };
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent
-        className="sm:max-w-2xl max-h-[90vh] overflow-y-auto"
-        data-testid="create-update-modal"
-      >
-        <DialogHeader>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="bg-[#f54c4c] p-2 rounded-xl">
-                <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <DialogTitle
-                data-testid="modal-title"
-                className="text-xl font-black tracking-tight"
-            >
-                Create New Update
-            </DialogTitle>
+      <DialogContent className="block max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-xl bg-card p-0"
+        data-testid="create-update-modal">
+        <DialogHeader className="flex flex-row items-start gap-3 space-y-0 border-b bg-primary/5 px-5 py-4 pr-10 text-left sm:px-6 sm:pr-10">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
+            <Megaphone size={20} aria-hidden="true" />
+          </span>
+          <div>
+            <DialogTitle data-testid="modal-title" className="text-xl leading-tight">Create New Update</DialogTitle>
+            <DialogDescription className="mt-1">Write a message or attach a file for your class.</DialogDescription>
           </div>
-          <p className="text-sm text-muted-foreground font-medium leading-relaxed">
-            Upload files and/or add context text. AI will automatically
-            categorize content, extract titles, and organize everything.
-          </p>
         </DialogHeader>
-
-        <div className="space-y-4">
-          <UnifiedUpload
-            onSubmit={handleUpload}
-            isLoading={isProcessing || createMutation.isPending}
-            disabled={isProcessing || createMutation.isPending}
-          />
-
-          {(isProcessing || createMutation.isPending) && (
-            <div className="bg-muted/50 border border-border p-4 rounded-lg">
-              <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0">
-                  <div className="w-8 h-8 bg-primary/20 text-primary rounded-lg flex items-center justify-center">
-                    <Sparkles className="h-4 w-4 animate-pulse" />
-                  </div>
-                </div>
-                <div>
-                  <h4 className="text-sm font-medium text-foreground">
-                    AI Processing
-                  </h4>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {isProcessing
-                      ? "Extracting text from files and analyzing content..."
-                      : "Categorizing content and generating update..."}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={handleClose}
-            disabled={isProcessing || createMutation.isPending}
-            data-testid="button-cancel"
-            className="rounded-2xl h-12 font-black text-muted-foreground"
+        <UnifiedUpload onSubmit={createMutation.mutateAsync} onCancel={handleClose}
+          preloadedFiles={preloadedFiles} isLoading={createMutation.isPending} />
+        <Dialog open={createMutation.isPending}>
+          <DialogContent
+            className="w-[calc(100%-2rem)] max-w-sm gap-5 rounded-2xl bg-card px-6 py-7 text-center [&>button]:hidden motion-reduce:animate-none"
+            onEscapeKeyDown={(event) => event.preventDefault()}
+            onPointerDownOutside={(event) => event.preventDefault()}
           >
-            Cancel
-          </Button>
-        </DialogFooter>
+            <div className="relative mx-auto grid h-24 w-24 place-items-center text-primary" aria-hidden="true">
+              <span className="absolute inset-1 rounded-full border border-primary/20 motion-safe:animate-ping [animation-duration:2.4s]" />
+              <span className="absolute inset-2 rounded-full border-2 border-primary/15 border-t-primary motion-safe:animate-spin [animation-duration:1.6s]" />
+              <span className="absolute inset-4 rounded-full border border-primary/20 border-b-primary motion-safe:animate-spin [animation-direction:reverse] [animation-duration:2.2s]" />
+              <span className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 motion-safe:animate-pulse"><Sparkles size={24} /></span>
+            </div>
+            <DialogHeader className="text-center sm:text-center">
+              <DialogTitle className="text-xl">Preparing your update</DialogTitle>
+              <DialogDescription>Formatting your content and saving it to class updates.</DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-center gap-1.5" aria-hidden="true">
+              {[0, 140, 280].map((delay) => <span key={delay} className="h-2 w-2 rounded-full bg-primary motion-safe:animate-bounce" style={{ animationDelay: `${delay}ms` }} />)}
+            </div>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   );
