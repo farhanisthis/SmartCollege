@@ -46,31 +46,8 @@ interface Student {
   profilePicture?: string;
 }
 
-const getSubjectsForDay = (schedule: any, dayName: string) => {
-  const subjects: Array<{ time: string; subject: string; bg: string }> = [];
-
-  Object.entries(schedule).forEach(
-    ([timeSlot, scheduleData]: [string, any]) => {
-      const daySchedule = scheduleData[dayName];
-      if (
-        daySchedule &&
-        daySchedule.text &&
-        daySchedule.text !== "" &&
-        daySchedule.text !== "" &&
-        daySchedule.text !== "-" && // Only skip empty slots marked with "-"
-        daySchedule.text !== "BREAK" // Skip BREAK slots for attendance
-      ) {
-        subjects.push({
-          time: timeSlot,
-          subject: daySchedule.text,
-          bg: daySchedule.bg,
-        });
-      }
-    },
-  );
-
-  return subjects;
-};
+type AttendanceSlot = { time: string; subject: string; bg: string };
+type TimetableSlot = { day: string; timeSlot: string; subjectCode: string; subject?: { color?: string } };
 
 interface AttendanceStatus {
   [studentId: string]: {
@@ -91,51 +68,35 @@ export default function AttendanceManager() {
   const isMobile = useIsMobile();
   const { user } = useAuth();
   const [sectionName, setSectionName] = useState("");
-  const [timetableSchedule, setTimetableSchedule] = useState<any>({});
+  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
+  const [timetableStatus, setTimetableStatus] = useState<"loading" | "ready" | "error">("loading");
 
-  // Fetch timetable from API
   useEffect(() => {
-    const fetchTimetable = async () => {
+    const controller = new AbortController();
+    setTimetableStatus("loading");
+    setSectionName("");
+    setTimetableSlots([]);
+    async function loadTimetable() {
       try {
         const response = await fetch(getApiUrl("/api/timetable"), {
           credentials: "include",
+          signal: controller.signal,
         });
-
-        if (response.ok) {
-          const data = await response.json();
-          if (data.success && data.data) {
-            setSectionName(data.sectionName || "");
-            // Build schedule object from API data
-            const schedule: Record<
-              string,
-              Record<string, { text: string; bg: string }>
-            > = {};
-
-            data.data.forEach((slot: any) => {
-              const timeKey = slot.timeSlot.replace(/ - /, "\n—\n");
-
-              if (!schedule[timeKey]) {
-                schedule[timeKey] = {};
-              }
-
-              schedule[timeKey][slot.day] = {
-                text: slot.subjectCode === "-" ? "" : slot.subjectCode,
-                bg:
-                  slot.subject?.color ||
-                  "from-gray-600 via-gray-500 to-gray-400",
-              };
-            });
-
-            setTimetableSchedule(schedule);
-          }
-        }
-      } catch (error) {
-        console.error("Failed to fetch timetable:", error);
+        if (!response.ok) throw new Error("Could not load the class timetable.");
+        const data = await response.json();
+        if (!Array.isArray(data.data)) throw new Error("Invalid timetable response.");
+        if (controller.signal.aborted) return;
+        setSectionName(data.sectionName || "");
+        setTimetableSlots(data.data);
+        setTimetableStatus("ready");
+      } catch {
+        if (!controller.signal.aborted) setTimetableStatus("error");
       }
-    };
-
-    fetchTimetable();
-  }, []);
+    }
+    void loadTimetable();
+    return () => controller.abort();
+  }, [user?.id, user?.class]);
+  const timetableMessage = timetableStatus === "loading" ? "Loading the class timetable…" : timetableStatus === "error" ? "Could not load the class timetable. Refresh to try again." : "";
   const [studentsLoaded, setStudentsLoaded] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
@@ -143,58 +104,32 @@ export default function AttendanceManager() {
 
   // Custom Subjects Management
   const [isEditSubjectsOpen, setIsEditSubjectsOpen] = useState(false);
-  const [customSchedule, setCustomSchedule] = useState<
-    Record<string, Array<{ time: string; subject: string; bg: string }>>
-  >(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("attendanceCustomSchedule");
-      return saved ? JSON.parse(saved) : {};
-    }
-    return {};
-  });
+  const overrideKey = `attendanceCustomSchedule:${user?.id}:${user?.class}`;
+  const [customSchedule, setCustomSchedule] = useState<Record<string, AttendanceSlot[]>>({});
 
-  // Persist custom schedule
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(
-        "attendanceCustomSchedule",
-        JSON.stringify(customSchedule),
-      );
+    try {
+      const saved = localStorage.getItem(overrideKey);
+      setCustomSchedule(saved ? JSON.parse(saved) ?? {} : {});
+    } catch {
+      setCustomSchedule({});
     }
-  }, [customSchedule]);
+  }, [overrideKey]);
 
   const dayName = format(date, "EEEE"); // Monday, Tuesday, etc.
 
-  // Merge default schedule with custom overrides
-  const subjectsForDay = useMemo(() => {
-    // If we have a custom schedule for this specific date string (YYYY-MM-DD), use it
+  const subjectsForDay = useMemo<AttendanceSlot[]>(() => {
     const dateKey = format(date, "yyyy-MM-dd");
-    if (customSchedule[dateKey]) {
-      return customSchedule[dateKey];
-    }
-    // Fallback to day-of-week based default schedule or custom day-of-week override if we implemented that
-    // Fallback to day-of-week based default schedule
-    const subjects = getSubjectsForDay(timetableSchedule, dayName);
+    const override = customSchedule[dateKey];
+    if (override) return override;
 
-    // Sort subjects chronologically
-    return subjects.sort((a, b) => {
-      const getStartTime = (timeStr: string) => {
-        const match = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/);
-        if (!match) return 0;
-
-        let hours = parseInt(match[1]);
-        const minutes = parseInt(match[2]);
-        const period = match[3];
-
-        if (period === "PM" && hours !== 12) hours += 12;
-        if (period === "AM" && hours === 12) hours = 0;
-
-        return hours * 60 + minutes;
-      };
-
-      return getStartTime(a.time) - getStartTime(b.time);
+    // Keep the server's chronological ordering and the subject codes used for saved marks.
+    return timetableSlots.flatMap((slot) => {
+      const subject = slot.subjectCode.trim();
+      if (slot.day !== dayName || !subject || subject === "-" || /^break$/i.test(subject)) return [];
+      return [{ time: slot.timeSlot, subject, bg: slot.subject?.color || "" }];
     });
-  }, [dayName, date, customSchedule, timetableSchedule]);
+  }, [dayName, date, customSchedule, timetableSlots]);
 
   // Temp state for editing
   const [editingSubjects, setEditingSubjects] = useState<
@@ -208,15 +143,10 @@ export default function AttendanceManager() {
 
   const handleSaveSubjects = () => {
     const dateKey = format(date, "yyyy-MM-dd");
-    setCustomSchedule((prev) => ({
-      ...prev,
-      [dateKey]: editingSubjects,
-    }));
+    const updated = { ...customSchedule, [dateKey]: editingSubjects };
+    setCustomSchedule(updated);
+    localStorage.setItem(overrideKey, JSON.stringify(updated));
     setIsEditSubjectsOpen(false);
-
-    // Reset attendance for this day since subjects changed to avoid mismatches?
-    // Or keep existing and just add new keys.
-    // Ideally we should keep common subjects.
   };
 
   const handleAddSubject = () => {
@@ -591,6 +521,7 @@ export default function AttendanceManager() {
 
   // Helpers for Mobile View
   const [currentSubjectIndex, setCurrentSubjectIndex] = useState(0);
+  useEffect(() => setCurrentSubjectIndex(0), [date, subjectsForDay]);
   const [activeTab, setActiveTab] = useState<
     "attendance" | "timetable" | "assignments"
   >("attendance");
@@ -661,6 +592,7 @@ export default function AttendanceManager() {
     return (
       <div className="min-h-screen bg-white pb-24">
         <div className="px-4 pt-4 space-y-4">
+          {timetableMessage && <p role={timetableStatus === "error" ? "alert" : "status"}>{timetableMessage}</p>}
           <MobileAttendanceHeader
             sectionName={sectionName || user?.class || "Class attendance"}
             dayName={dayName}
@@ -754,7 +686,7 @@ export default function AttendanceManager() {
                   </div>
                 </div>
               ))}
-              {subjectsForDay.length === 0 && (
+              {timetableStatus === "ready" && subjectsForDay.length === 0 && (
                 <div className="text-center py-10 text-gray-400">
                   No classes scheduled for today.
                 </div>
@@ -891,6 +823,7 @@ export default function AttendanceManager() {
             Attendance Management
           </h2>
           <p className="text-gray-500 font-medium">{sectionName || user?.class || "Class attendance"} · {dayName}</p>
+          {timetableMessage && <p role={timetableStatus === "error" ? "alert" : "status"}>{timetableMessage}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1107,7 +1040,7 @@ export default function AttendanceManager() {
           </div>
 
           {/* No subjects message */}
-          {subjectsForDay.length === 0 && (
+          {timetableStatus === "ready" && subjectsForDay.length === 0 && (
             <Card>
               <CardContent className="p-8 text-center">
                 <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
@@ -1172,32 +1105,30 @@ export default function AttendanceManager() {
                           <th className="text-left p-4 font-semibold text-gray-700 bg-gray-50 sticky left-0 z-10">
                             Student Details
                           </th>
-                          {subjectsForDay.map(({ time, subject, bg }) => (
+                          {subjectsForDay.map(({ time, subject }) => (
                             <th
                               key={`${time}-${subject}`}
-                              className="text-center p-4 font-semibold text-white relative min-w-[120px]"
+                              scope="col"
+                              className="min-w-[120px] border-l bg-muted p-4 text-center text-foreground"
                             >
-                              <div
-                                className={`absolute inset-0 bg-gradient-to-br ${bg} rounded-lg mx-1`}
-                              />
-                              <div className="relative z-10">
+                              <div>
                                 <div className="text-sm font-bold">
                                   {subject}
                                 </div>
-                                <div className="text-xs opacity-90 whitespace-pre-line">
+                                <div className="text-xs text-muted-foreground whitespace-pre-line">
                                   {time}
                                 </div>
                                 <div className="flex gap-1 justify-center mt-2">
                                   <button
                                     onClick={() => markAllPresent(subject)}
-                                    className="px-2 py-1 text-xs bg-white/20 hover:bg-white/30 rounded text-white transition-colors"
+                                    className="px-2 py-1 text-xs rounded border bg-background text-foreground transition-colors hover:bg-accent"
                                     title="Mark all present"
                                   >
                                     All ✓
                                   </button>
                                   <button
                                     onClick={() => markAllAbsent(subject)}
-                                    className="px-2 py-1 text-xs bg-white/20 hover:bg-white/30 rounded text-white transition-colors"
+                                    className="px-2 py-1 text-xs rounded border bg-background text-foreground transition-colors hover:bg-accent"
                                     title="Mark all absent"
                                   >
                                     All ✗
