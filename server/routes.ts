@@ -18,6 +18,7 @@ import {
 } from "./services/textExtraction";
 import { getWebSocketService, initializeWebSocket } from "./services/websocket";
 import session from "express-session";
+import MongoStore from "connect-mongo";
 import multer from "multer";
 import type { Request, Response, NextFunction } from "express";
 import performanceRoutes from "./routes/performance";
@@ -98,7 +99,20 @@ export async function registerRoutes(app: Express, origins: string[]): Promise<S
   const sessionSecret = process.env.SESSION_SECRET;
   if (production && !sessionSecret) throw new Error("SESSION_SECRET is required in production");
 
+  const connection = await storage.getConnection();
+  const database = connection.db;
+  if (!database) throw new Error("MongoDB connection did not select a database");
+  const collectionName = "smartcollege_sessions";
+  await database.collection(collectionName).createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
+  const sessionStore = MongoStore.create({
+    client: connection.getClient(),
+    dbName: database.databaseName,
+    collectionName,
+    autoRemove: "disabled", // The TTL index above handles cleanup.
+  });
+
   const sessionMiddleware = session({
+    store: sessionStore,
     secret: sessionSecret || randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,

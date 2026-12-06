@@ -69,6 +69,11 @@ export class MongoStorage implements IStorage {
     }
   }
 
+  async getConnection() {
+    await this.connectionPromise;
+    return mongoose.connection;
+  }
+
   private async ensureConnected(): Promise<void> {
     if (!this.isConnected) {
       await this.connectionPromise;

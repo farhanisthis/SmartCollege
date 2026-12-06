@@ -72,13 +72,15 @@ For separate frontend and API hosts, set `VITE_API_URL` to the public API URL at
 
 For a single host, build the frontend with `npm run build --prefix client -- --mode selfhosted` and leave `VITE_API_URL` unset. Build the server and run it with `npm start --prefix server`. Express serves the sibling `client/dist` directory when present. Use the same production environment settings for MongoDB and the session secret.
 
+Login sessions are stored in the configured MongoDB database in `smartcollege_sessions`. Keep `SESSION_SECRET` stable across deployments. The database account needs read/write and index creation access on that collection.
+
 ## Audit and revamp
 
 | Area | First-pass changes | Remaining work |
 | --- | --- | --- |
 | Sign-in and navigation | Responsive sign-in, password visibility, password-manager support, and linkable workspace views | Test the highest-traffic student and representative workflows with real users |
 | Class updates | Search, shared mobile and desktop filters, pagination, and distinct error, loading, and empty states | Move from offset pagination to cursors and batch the per-update view-status reads |
-| Sessions and data access | Origin checks, regenerated login sessions, authenticated live connections and uploads, and removal of the public assignment debug endpoint | Add a persistent session store and request throttling. Migrate legacy plaintext passwords, replace shared initial passwords, and add account recovery |
+| Sessions and data access | Origin checks, persistent MongoDB sessions, regenerated login sessions, authenticated live connections and uploads, and removal of the public assignment debug endpoint | Add request throttling. Migrate legacy plaintext passwords, replace shared initial passwords, and add account recovery |
 | Class boundaries | Timetables, attendance imports, and representative rosters use section-specific records | Extend section ownership to the class feed, attachments, and remaining representative actions |
 | Repository hygiene | Type checks no longer generate JavaScript alongside TypeScript | Review tracked student exports and logs, rotate any exposed credentials, and remove committed generated server JavaScript |
 | Dependencies | Applied compatible updates reported by npm audit | Plan upgrades for Drizzle and Zod and replace or upgrade the spreadsheet library |
