@@ -118,7 +118,7 @@ export default function AttendanceManager() {
 
   const dayName = format(date, "EEEE"); // Monday, Tuesday, etc.
 
-  const subjectsForDay = useMemo<AttendanceSlot[]>(() => {
+  const periodsForDay = useMemo<AttendanceSlot[]>(() => {
     const dateKey = format(date, "yyyy-MM-dd");
     const override = customSchedule[dateKey];
     if (override) return override;
@@ -131,13 +131,24 @@ export default function AttendanceManager() {
     });
   }, [dayName, date, customSchedule, timetableSlots]);
 
+  const subjectsForDay = useMemo(() => {
+    const bySubject = new Map<string, AttendanceSlot>();
+    for (const period of periodsForDay) {
+      const previous = bySubject.get(period.subject);
+      bySubject.set(period.subject, previous
+        ? { ...previous, time: `${previous.time} / ${period.time}` }
+        : period);
+    }
+    return [...bySubject.values()];
+  }, [periodsForDay]);
+
   // Temp state for editing
   const [editingSubjects, setEditingSubjects] = useState<
     Array<{ time: string; subject: string; bg: string }>
   >([]);
 
   const handleOpenEditSubjects = () => {
-    setEditingSubjects([...subjectsForDay]);
+    setEditingSubjects([...periodsForDay]);
     setIsEditSubjectsOpen(true);
   };
 
@@ -226,9 +237,11 @@ export default function AttendanceManager() {
 
   // Load existing attendance for selected date
   useEffect(() => {
+    setSaveMessage(null);
     // Wait for students to be loaded before loading attendance
     if (!studentsLoaded) return;
 
+    const controller = new AbortController();
     const loadExistingAttendance = async () => {
       setIsLoading(true);
       try {
@@ -236,11 +249,13 @@ export default function AttendanceManager() {
           getApiUrl(`/api/attendance/daily?date=${format(date, "yyyy-MM-dd")}`),
           {
             credentials: "include",
+            signal: controller.signal,
           },
         );
 
         if (response.ok) {
           const result = await response.json();
+          if (controller.signal.aborted) return;
           if (result.success && result.data) {
             // Transform database format to UI format
             const loadedAttendance: AttendanceStatus = {};
@@ -294,10 +309,11 @@ export default function AttendanceManager() {
           initializeEmptyAttendance();
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Error loading attendance:", error);
         initializeEmptyAttendance();
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
@@ -312,7 +328,8 @@ export default function AttendanceManager() {
       setAttendance(initialAttendance);
     };
 
-    loadExistingAttendance();
+    void loadExistingAttendance();
+    return () => controller.abort();
   }, [date, subjectsForDay, students, studentsLoaded]);
 
   // Toggle attendance status: undefined -> present -> absent -> undefined
@@ -393,23 +410,28 @@ export default function AttendanceManager() {
     }
   };
 
+  const saveFeedback = saveMessage && (
+    <p role={saveMessage.type === "error" ? "alert" : "status"}
+      className={cn("text-sm", saveMessage.type === "error" && "text-destructive")}>
+      {saveMessage.text}
+    </p>
+  );
+
   // Save attendance
   const handleSaveAttendance = async () => {
+    setSaveMessage(null);
     setIsSaving(true);
     try {
-      // Map attendance from ID keys to Enrollment keys
-      const attendancePayload: Record<string, any> = {};
-      Object.entries(attendance).forEach(([studentId, data]) => {
-        const student = students.find((s) => s.id === studentId);
-        if (student && student.enrollment) {
-          attendancePayload[student.enrollment] = data;
-        } else {
-          // Fallback or skip? If enrollment missing, maybe use ID, but likely safer to skip or warn.
-          // For now, let's use ID as fallback but log it.
-          console.warn(`Enrollment missing for student ${studentId}`);
-          attendancePayload[studentId] = data;
-        }
-      });
+      const attendancePayload = Object.fromEntries(students.flatMap(({ id }) => {
+        const marks = subjectsForDay.flatMap(({ subject }) => {
+          const status = attendance[id]?.[subject];
+          return status ? [[subject, status]] : [];
+        });
+        return marks.length ? [[id, Object.fromEntries(marks)]] : [];
+      }));
+      if (!Object.keys(attendancePayload).length) {
+        throw new Error("Mark attendance for at least one student before saving.");
+      }
 
       const response = await fetch(getApiUrl("/api/attendance/save-day"), {
         method: "POST",
@@ -423,14 +445,16 @@ export default function AttendanceManager() {
         }),
       });
 
-      if (response.ok) {
-        console.log("Attendance saved successfully");
-        // You could add a toast notification here
-      } else {
-        console.error("Failed to save attendance");
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || result?.message || "Could not save attendance. Try again.");
       }
+      setSaveMessage({ type: "success", text: `Attendance saved for ${format(date, "PPP")}.` });
     } catch (error) {
-      console.error("Error saving attendance:", error);
+      setSaveMessage({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not save attendance. Try again.",
+      });
     } finally {
       setIsSaving(false);
     }
@@ -716,7 +740,7 @@ export default function AttendanceManager() {
           <div className="flex items-center gap-2">
             <Button
               onClick={handleSaveAttendance}
-              disabled={isSaving}
+              disabled={isSaving || isLoading || subjectsForDay.length === 0}
               className="flex-1 h-10 bg-[#ea580c] hover:bg-[#c2410c] text-white rounded-lg shadow-sm shadow-orange-200 font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
             >
               <Save className="h-4 w-4" />
@@ -731,6 +755,7 @@ export default function AttendanceManager() {
             </Button>
           </div>
 
+          {saveFeedback}
           {/* Visual Bottom Nav Indicator (as per mock) */}
           <div className="flex justify-center mt-1.5 mb-0.5">
             <div className="w-20 h-1 bg-slate-200 rounded-full" />
@@ -894,6 +919,8 @@ export default function AttendanceManager() {
           </Button>
         </div>
       </div>
+
+      {saveFeedback}
 
       <Dialog open={isEditSubjectsOpen} onOpenChange={setIsEditSubjectsOpen}>
         <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">

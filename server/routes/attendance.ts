@@ -191,64 +191,45 @@ router.post(
         return res.status(400).json({ success: false, error: "Attendance can only be saved for students in your section." });
       }
 
-      // Prepare bulk operations
-      const operations: any[] = [];
+      const marks: Array<{ studentId: string; subject: string; status: "present" | "absent" }> = [];
+      for (const [studentId, value] of Object.entries(attendance)) {
+        if (typeof value !== "string" && (!value || typeof value !== "object" || Array.isArray(value))) {
+          return res.status(400).json({ success: false, error: "Each student needs a valid attendance record." });
+        }
+        const entries: Array<[string, unknown]> = typeof value === "string"
+          ? scheduledSubjects.map((subject) => [subject, value])
+          : Object.entries(value);
 
-      // Validate and process attendance data
-      Object.entries(attendance).forEach(([studentId, statusOrSubjects]: [string, any]) => {
-         let subjectsData: Array<{subjectName: string; status: "present" | "absent"}> = [];
-
-         if (typeof statusOrSubjects === "string") {
-            const subjects = scheduledSubjects;
-            const status = (statusOrSubjects.toLowerCase() === "present" || statusOrSubjects.toLowerCase() === "p") ? "present" : "absent";
-            
-            subjects.forEach(subject => {
-                subjectsData.push({ subjectName: subject, status });
-            });
-         } else if (statusOrSubjects && typeof statusOrSubjects === "object") {
-            Object.entries(statusOrSubjects).forEach(([subject, status]: [string, any]) => {
-                // Check if status is defined
-                if (status === undefined || status === null) return;
-                const validStatus = (String(status).toLowerCase() === "present" || String(status).toLowerCase() === "p") ? "present" : "absent";
-                subjectsData.push({ subjectName: subject, status: validStatus });
-            });
-         }
-
-         subjectsData.forEach(item => {
-             operations.push({
-                 updateOne: {
-                     filter: { 
-                         studentId: studentId, 
-                         date: attendanceDate, 
-                         subject: item.subjectName 
-                     },
-                     update: { 
-                         $set: { 
-                             status: item.status, 
-                             markedBy: userId,
-                             classSection: section,
-                             updatedAt: new Date()
-                         },
-                         $setOnInsert: {
-                             _id: nanoid(),
-                             createdAt: new Date()
-                         }
-                     },
-                     upsert: true
-                 }
-             });
-         });
-      });
-
-      if (operations.length > 0) {
-          await AttendanceModel.bulkWrite(operations);
-          console.log(`Executed ${operations.length} attendance updates`);
+        for (const [subject, rawStatus] of entries) {
+          if (rawStatus == null) continue;
+          const status = typeof rawStatus === "string" ? rawStatus.toLowerCase() : "";
+          if (!subject.trim() || !["present", "p", "absent", "a"].includes(status)) {
+            return res.status(400).json({ success: false, error: "Attendance marks must be present or absent and have a subject." });
+          }
+          marks.push({ studentId, subject, status: status === "present" || status === "p" ? "present" : "absent" });
+        }
       }
+
+      if (!marks.length) {
+        return res.status(400).json({ success: false, error: "Mark attendance for at least one student before saving." });
+      }
+
+      const now = new Date();
+      await AttendanceModel.bulkWrite(marks.map(({ studentId, subject, status }) => ({
+        updateOne: {
+          filter: { studentId, date: attendanceDate, subject },
+          update: {
+            $set: { status, markedBy: userId, classSection: section, updatedAt: now },
+            $setOnInsert: { _id: nanoid(), createdAt: now },
+          },
+          upsert: true,
+        },
+      })));
 
       res.json({
         success: true,
         message: "Attendance saved successfully",
-        data: { count: operations.length }
+        data: { count: marks.length }
       });
     } catch (error) {
       console.error("Error saving attendance:", error);

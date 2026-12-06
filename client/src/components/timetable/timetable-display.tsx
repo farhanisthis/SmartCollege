@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
+import { getApiUrl } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -31,7 +33,7 @@ const schedules = {
   ],
 };
 
-export default function TimetableDisplay() {
+function ReferenceTimetable() {
   const { user } = useAuth();
   const [section, setSection] = useState<keyof typeof schedules>(() =>
     /\bE2\b/i.test(user?.class || "") ? "E2" : "E1",
@@ -39,10 +41,10 @@ export default function TimetableDisplay() {
   const rows = schedules[section];
 
   return (
-    <section aria-label="Weekly timetable" className="min-w-0 space-y-4">
+    <section aria-label="TTDM reference timetable" className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-2xl font-semibold">
-          <CalendarDays aria-hidden="true" className="h-5 w-5 text-primary" /> Weekly timetable
+          <CalendarDays aria-hidden="true" className="h-5 w-5 text-primary" /> TTDM reference timetable
         </h2>
         <div role="group" aria-label="Class section" className="flex gap-1">
           {(["E1", "E2"] as const).map((option) => (
@@ -92,6 +94,74 @@ export default function TimetableDisplay() {
           </section>
         ))}
       </div>
+    </section>
+  );
+}
+
+type AcademicSlot = {
+  _id: string;
+  section: string;
+  day: string;
+  timeSlot: string;
+  room?: string;
+  subjectCode: string;
+  subject: { name: string };
+  teacherName?: string;
+};
+
+export default function TimetableDisplay() {
+  const { user } = useAuth();
+  const timetable = useQuery<{ data: AcademicSlot[]; sectionName?: string }>({
+    queryKey: ["/api/timetable", user?.id, user?.class, user?.role],
+    queryFn: async () => {
+      const response = await fetch(getApiUrl("/api/timetable"), { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load the academic timetable.");
+      return response.json();
+    },
+    enabled: !!user,
+    staleTime: 0,
+  });
+
+  return (
+    <section aria-label="Academic timetable" className="min-w-0 space-y-4">
+      <h2 className="flex items-center gap-2 text-2xl font-semibold">
+        <CalendarDays aria-hidden="true" className="h-5 w-5 text-primary" />
+        {user?.role === "teacher" ? "Teaching timetable" : "Academic timetable"}
+      </h2>
+      {timetable.data?.sectionName && <p className="text-muted-foreground">{timetable.data.sectionName}</p>}
+      {timetable.isPending && <p role="status">Loading timetable…</p>}
+      {timetable.isError && <div role="alert">
+        Could not load the academic timetable. <Button variant="outline" onClick={() => timetable.refetch()}>Retry</Button>
+      </div>}
+      {timetable.data?.data.length === 0 && <p>No classes scheduled.</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {days.map((day) => {
+          const slots = timetable.data?.data.filter((slot) => slot.day === day);
+          if (!slots?.length) return null;
+          return (
+            <section key={day} className="min-w-0 rounded-xl border bg-card p-4">
+              <h3 className="font-semibold">{day}</h3>
+              <ul className="mt-2 divide-y">
+                {slots.map((slot) => (
+                  <li key={slot._id} className="break-words py-2 text-sm">
+                    <p className="font-medium">{slot.subjectCode} · {slot.subject.name}</p>
+                    <p className="text-muted-foreground">
+                      {[slot.timeSlot, slot.room, user?.role === "teacher" ? slot.section : slot.teacherName].filter(Boolean).join(" · ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+      {user?.role !== "teacher" && (
+        <details className="rounded-xl border p-4">
+          <summary className="cursor-pointer font-medium">TTDM reference snapshot</summary>
+          <p className="my-3 text-sm text-muted-foreground">Archived E1 and E2 schedule from TTDM. Attendance uses the academic timetable above.</p>
+          <ReferenceTimetable />
+        </details>
+      )}
     </section>
   );
 }
