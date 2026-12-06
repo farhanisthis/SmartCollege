@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, Clock3, MapPin } from "lucide-react";
+import { CalendarDays, Clock3, ExternalLink, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getApiUrl } from "@/lib/queryClient";
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const timetableUrl = "https://ttdm.netlify.app/";
 
 type Slot = {
   _id: string;
@@ -29,10 +30,21 @@ export default function TimetableDisplay() {
 
   return (
     <section aria-labelledby="timetable-title" className="space-y-4">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="timetable-title" className="flex items-center gap-2 text-2xl font-semibold"><CalendarDays className="h-5 w-5 text-primary" /> Weekly timetable</h2>
-        {timetable.data?.sectionName && <p className="mt-1 text-sm text-muted-foreground">{timetable.data.sectionName}</p>}
+        <Button asChild variant="outline">
+          <a href={timetableUrl} target="_blank" rel="noopener noreferrer">
+            Open timetable in new tab <ExternalLink aria-hidden="true" className="ml-2 h-4 w-4" />
+          </a>
+        </Button>
       </div>
+      <iframe
+        title="TTDM weekly timetable"
+        src={timetableUrl}
+        className="block h-[75dvh] min-h-[480px] w-full rounded-xl border bg-card"
+        referrerPolicy="no-referrer"
+      />
+      <h3 className="pt-3 text-xl font-semibold">{timetable.data?.sectionName ? `SmartCollege schedule · ${timetable.data.sectionName}` : "SmartCollege schedule"}</h3>
       {timetable.isPending && <p role="status">Loading timetable…</p>}
       {timetable.isError && <div role="alert" className="rounded-xl border bg-card p-4">{timetable.error.message} <Button variant="outline" onClick={() => timetable.refetch()}>Try again</Button></div>}
       {timetable.isSuccess && !timetable.data.data.length && <p className="rounded-xl border bg-card p-5 text-muted-foreground">No classes are scheduled yet.</p>}
